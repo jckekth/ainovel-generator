@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AiError, AiStopped, explainStatus, listModels, providerError, providerMessage, SseDecoder, streamChat } from "./ai";
+import {
+  AiError,
+  AiStopped,
+  explainStatus,
+  listModels,
+  listModelsWithPrices,
+  providerError,
+  providerMessage,
+  SseDecoder,
+  streamChat,
+} from "./ai";
 
 const config = { baseUrl: "https://api.example.com/v1", apiKey: "sk-test" };
 
@@ -61,6 +71,26 @@ describe("listModels", () => {
   it("returns model ids sorted, dropping ids that are not strings", async () => {
     stubFetch(async () => json({ data: [{ id: "b-model" }, { id: 7 }, {}, { id: "a-model" }] }));
     expect(await listModels(config)).toEqual(["a-model", "b-model"]);
+  });
+
+  it("reads the prices a model list carries, per token, as dollars per 1 million (spec 9, decision 160)", async () => {
+    stubFetch(async () =>
+      json({
+        data: [
+          { id: "vendor/priced", pricing: { prompt: "0.0000003", completion: "0.0000012" } },
+          { id: "vendor/numbers", pricing: { prompt: 0.000002, completion: 0.00001 } },
+          { id: "vendor/half", pricing: { prompt: "0.000001" } },
+          { id: "vendor/junk", pricing: { prompt: "free", completion: "-1" } },
+          { id: "plain" },
+        ],
+      }),
+    );
+    const { ids, prices } = await listModelsWithPrices(config);
+    expect(ids).toEqual(["plain", "vendor/half", "vendor/junk", "vendor/numbers", "vendor/priced"]);
+    expect(prices).toEqual({
+      "vendor/priced": { input: 0.3, output: 1.2 },
+      "vendor/numbers": { input: 2, output: 10 },
+    });
   });
 
   it("gives an empty list when the provider lists no models", async () => {

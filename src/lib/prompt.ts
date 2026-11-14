@@ -150,6 +150,32 @@ const MOOD_RULE = [
 export const PICTURE_RULE =
   "Then the picture line: `PICTURE: ` and one or two sentences in English describing the single most striking moment of this block as a picture: who is there (by their names as written in the story), where, what is happening, the light and the mood. Describe only what can be seen; no dialogue, no text. Keep it non-explicit.";
 
+/**
+ * The user's direction outranks the story's defaults (spec 5.1, decision 171). Without
+ * this, a model weighs the standing rules (tone, character files, the genre) over one
+ * line at the end of the request, and a dark direction comes back pleasant (issue 1).
+ */
+export const DIRECTION_RULE =
+  "The user's direction for this block comes first. Write what it asks for, even when it goes against the tone, the way the relationships have gone so far, or how a character usually behaves: people can turn cold, cruel, hostile or hateful, make bad choices and hurt each other when the direction says so. A character may act against their character file when the direction asks for it, and the following blocks carry that change on instead of quietly undoing it. Only the content rating, the main character death rule, the rules of the world and the chapter's length stay above the direction.";
+
+/** The tone is a default, not a ceiling (decision 171). */
+const TONE_NOTE = "This is the story's usual tone, not a limit: scenes may go darker or lighter when the direction or the story calls for it.";
+
+/**
+ * The suggested actions point different ways (decision 171). Models otherwise offer
+ * three friendly next steps, and picking them keeps the story pleasant.
+ */
+export const ACTIONS_SPREAD_RULE =
+  "Make the actions point different ways: at least one raises conflict, goes against what the main character wants, or lets something go wrong. Not every choice should keep things pleasant.";
+
+/**
+ * The recommended action (spec 6.3, decision 164). It is the best choice for the
+ * story's pacing, not the most exciting one, and its place must vary so users
+ * do not learn to click the first.
+ */
+export const BEST_RULE =
+  'Start exactly one of the action lines with "BEST: ": the action that best serves the pacing and arc of the story at this point (see "Story arc" below). It is not always the first line; put the actions in any order and mark the one you would choose.';
+
 function instructions(input: PromptInput, mainName: string): string {
   const v = input.setting.values;
   const language = languageOf(input);
@@ -160,12 +186,15 @@ function instructions(input: PromptInput, mainName: string): string {
   const rules = [
     suggests ? `Language: write the story and the suggested actions in ${language}.` : `Language: write in ${language}.`,
     `Point of view: ${pov(mainName)}.`,
-    text(v.tone) && `Tone: ${settingChoice(input, "tone")}.`,
+    text(v.tone) && `Tone: ${settingChoice(input, "tone")}. ${TONE_NOTE}`,
     text(v.narration_detail) && `Narration detail: ${settingChoice(input, "narration_detail")}.`,
     `Content rating: ${CONTENT_RATING[text(v.content_rating)] ?? CONTENT_RATING.General}`,
     !epilogue && (DEATH_RULE[text(v.main_character_death)] ?? DEATH_RULE["Only when I direct it"]),
     storyLengthRule(text(v.story_length)),
-    "Keep every character true to their character file. Treat the setting and the pinned story notes as facts.",
+    // Decision 171: a direction can change a character; the file is where they start, not a cage.
+    epilogue
+      ? "Keep every character true to their character file. Treat the setting and the pinned story notes as facts."
+      : "Keep every character true to their character file unless the direction asks them to change or act against it. Treat the setting and the pinned story notes as facts.",
   ].filter(Boolean);
   const how = "## How to write\n" + rules.map((r) => `- ${r}`).join("\n");
   // Spec 6.5: native prose, not a translation of the English instructions.
@@ -194,7 +223,8 @@ function instructions(input: PromptInput, mainName: string): string {
 
   return [
     `You are a novelist writing an interactive ${input.storyType.name.toLowerCase()} novel together with the user, one block at a time.`,
-    "Each answer is the next block of the current chapter: about 300 to 500 words of story that carries straight on from the chapter so far. Do not repeat, retell or summarise what has already happened. Every block brings something new: a place, a fact, a choice or a consequence. Follow the user's direction for this block.",
+    "Each answer is the next block of the current chapter: about 300 to 500 words of story that carries straight on from the chapter so far. Do not repeat, retell or summarise what has already happened. Every block brings something new: a place, a fact, a choice or a consequence.",
+    DIRECTION_RULE,
     how,
     ...(native ? [native] : []),
     genre,
@@ -204,10 +234,13 @@ function instructions(input: PromptInput, mainName: string): string {
           "Write the story text first, as plain prose with no title or heading. Then this exact line:",
           NEXT_MARKER,
           `Then two or three short suggested actions for what the main character could do next, one per line, in ${language}. After each action write " | " and a note of a few words, also in ${language}, on what it might do to the story, e.g. "raises the stakes with a rival".`,
+          ACTIONS_SPREAD_RULE,
+          // Decision 164: one action is marked as the recommended one, for users unsure which to take.
+          BEST_RULE,
           "Then the line `MAIN CHARACTER DIED: yes` if the main character died in this block, otherwise `MAIN CHARACTER DIED: no`.",
           MOOD_RULE,
           ...(input.pictures ? [PICTURE_RULE] : []),
-          `Never leave out the line ${NEXT_MARKER}: without it the suggested actions are lost. Keep it, the words MAIN CHARACTER DIED and the mood line${input.pictures ? " and the picture line" : ""} in English.`,
+          `Never leave out the line ${NEXT_MARKER}: without it the suggested actions are lost. Keep it, the word BEST, the words MAIN CHARACTER DIED and the mood line${input.pictures ? " and the picture line" : ""} in English.`,
         ]
       : [
           "## Answer format",

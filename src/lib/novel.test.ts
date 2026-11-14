@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AiError, AiStopped } from "./ai";
+import { parseBlock, placeRecommended } from "./block";
 import { newCharacter, saveCharacter } from "./characters";
 import { aiLogDir } from "./devlog";
 import { appendBlock, BlockVersion, Draft, draftPath, loadDraft } from "./draft";
@@ -316,6 +317,28 @@ describe("tokens and notes on blocks (spec 6.6, decision 86)", () => {
     vi.stubGlobal("fetch", fn);
     return fn;
   }
+
+  it("saves which action the AI recommends with the version, and nothing when it marked none (decision 164)", async () => {
+    stubWithUsage("Lin Feng waited.\n=== NEXT ===\nKnock | The gate opens\nBEST: Leave\nMAIN CHARACTER DIED: no", 1200, 300);
+    let draft = await writeBlock({ story, draft: empty(), direction: "" });
+    expect(draft.blocks[0].versions[0]).toMatchObject({ actions: ["Knock", "Leave"], recommended: 1 });
+    // The saved draft reads back the same.
+    expect((await loadDraft(story)).blocks[0].versions[0].recommended).toBe(1);
+
+    stubWithUsage("He left.\n=== NEXT ===\nKnock\nLeave\nMAIN CHARACTER DIED: no", 1200, 300);
+    draft = await writeBlock({ story, draft, direction: "Leave" });
+    expect("recommended" in draft.blocks[1].versions[0]).toBe(false);
+  });
+
+  it("saves a first-place mark at the place the app moved it to (decision 173)", async () => {
+    const raw = "Lin Feng waited by the old gate.\n=== NEXT ===\nBEST: Knock | The gate opens\nLeave\nWait\nMAIN CHARACTER DIED: no";
+    const moved = placeRecommended(parseBlock(raw));
+    stubWithUsage(raw, 1200, 300);
+    const draft = await writeBlock({ story, draft: empty(), direction: "" });
+    const version = draft.blocks[0].versions[0];
+    expect(version).toMatchObject({ actions: moved.actions, notes: moved.notes, recommended: moved.recommended });
+    expect(version.actions[version.recommended!]).toBe("Knock");
+  });
 
   it("keeps the provider's tokens on the version and in the chapter's total, regenerations included", async () => {
     stubWithUsage("Lin Feng waited.\n=== NEXT ===\nKnock | The gate opens\nLeave\nMAIN CHARACTER DIED: no", 1200, 300);

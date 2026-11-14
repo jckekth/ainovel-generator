@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBlock, stripFlagLines, stripSuggestions, visibleText } from "./block";
+import { parseBlock, placeRecommended, stripFlagLines, stripSuggestions, visibleText } from "./block";
 
 const story = "The bell rang.\n\nLin Feng looked up.";
 
@@ -195,5 +195,80 @@ describe("stripSuggestions (decision 90)", () => {
     const saved = "第一段。\n\n轻轻偏转。=== NEXT ===\n查看山道 | 逼近矿洞\n离开\n\n第二段。";
     expect(stripSuggestions(saved)).toBe("第一段。\n\n轻轻偏转。\n\n第二段。");
     expect(stripSuggestions("No marker here.")).toBe("No marker here.");
+  });
+});
+
+describe("the recommended action (spec 6.3, decisions 164, 168)", () => {
+  const block = (lines: string) => parseBlock(`${story}\n\n=== NEXT ===\n${lines}\nMAIN CHARACTER DIED: no\nMOOD: none`);
+
+  it("reads the action marked BEST, removes the word, and keeps its note", () => {
+    const parsed = block("Climb the stairs | Meets the elder early\nBEST: Wait for the elder | Shows patience\nLeave");
+    expect(parsed.actions).toEqual(["Climb the stairs", "Wait for the elder", "Leave"]);
+    expect(parsed.notes).toEqual(["Meets the elder early", "Shows patience", ""]);
+    expect(parsed.recommended).toBe(1);
+  });
+
+  it("marks nothing when no action is marked, as in blocks written before this rule", () => {
+    const parsed = block("Climb the stairs\nWait for the elder");
+    expect(parsed.actions).toEqual(["Climb the stairs", "Wait for the elder"]);
+    expect("recommended" in parsed).toBe(false);
+  });
+
+  it("takes the first when more than one is marked", () => {
+    expect(block("Climb\nBEST: Wait\nBEST: Leave")).toMatchObject({ actions: ["Climb", "Wait", "Leave"], recommended: 1 });
+  });
+
+  it("reads it behind a list marker, in bold, in any case and with a full-width colon or in Chinese", () => {
+    expect(block("- Climb\n- **BEST:** Wait")).toMatchObject({ actions: ["Climb", "Wait"], recommended: 1 });
+    expect(block("1. best: Climb\n2. Wait")).toMatchObject({ actions: ["Climb", "Wait"], recommended: 0 });
+    expect(block("登上石阶\n推荐：等候长老｜显出耐心")).toMatchObject({ actions: ["登上石阶", "等候长老"], notes: ["", "显出耐心"], recommended: 1 });
+    expect(block("登上石階\n推薦: 等候長老")).toMatchObject({ actions: ["登上石階", "等候長老"], recommended: 1 });
+  });
+
+  it("does not take a star for the mark: models put one in front of every line (decision 168)", () => {
+    const parsed = block("* Climb the stairs\n* Wait for the elder");
+    expect(parsed.actions).toEqual(["Climb the stairs", "Wait for the elder"]);
+    expect(parsed.recommended).toBeUndefined();
+  });
+
+  it("leaves an action that only starts with the word alone", () => {
+    expect(block("Best the rival in a duel\nWait").recommended).toBeUndefined();
+    expect(block("Best the rival in a duel\nWait").actions[0]).toBe("Best the rival in a duel");
+  });
+});
+
+describe("the place of the recommended action (decision 173)", () => {
+  const answer = (text: string, lines: string) => parseBlock(`${text}\n=== NEXT ===\n${lines}\nMAIN CHARACTER DIED: no`);
+  const firstMarked = (text: string) => answer(text, "BEST: Knock | The gate opens\nLeave | Safe\nWait | Slow");
+
+  it("moves a mark on the first action to each of the three places over many blocks, with its note", () => {
+    const places = new Set<number>();
+    for (let i = 0; i < 60; i++) {
+      const block = placeRecommended(firstMarked(`Story text number ${i}.`));
+      const place = block.recommended!;
+      places.add(place);
+      expect(block.actions[place]).toBe("Knock");
+      expect(block.notes[place]).toBe("The gate opens");
+      // The other actions keep their order.
+      expect(block.actions.filter((a) => a !== "Knock")).toEqual(["Leave", "Wait"]);
+      expect(block.notes.filter((n) => n !== "The gate opens")).toEqual(["Safe", "Slow"]);
+    }
+    expect([...places].sort()).toEqual([0, 1, 2]);
+  });
+
+  it("gives the same block the same order every time", () => {
+    const once = placeRecommended(firstMarked("He waited at the gate."));
+    expect(placeRecommended(firstMarked("He waited at the gate."))).toEqual(once);
+  });
+
+  it("leaves a place the AI chose, a block without a mark and a single action as they are", () => {
+    for (let i = 0; i < 20; i++) {
+      const second = answer(`Text ${i}`, "Knock\nBEST: Leave\nWait");
+      expect(placeRecommended(second)).toEqual(second);
+      const none = answer(`Text ${i}`, "Knock\nLeave\nWait");
+      expect(placeRecommended(none)).toEqual(none);
+      const one = answer(`Text ${i}`, "BEST: Knock");
+      expect(placeRecommended(one)).toEqual(one);
+    }
   });
 });

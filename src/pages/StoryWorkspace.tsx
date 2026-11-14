@@ -4,6 +4,7 @@ import Modal from "../components/Modal";
 import StoryArt from "../components/StoryArt";
 import { MessageKey, t, tCount } from "../i18n";
 import { getReadiness, StoryReadiness } from "../lib/characters";
+import { finishReopen } from "../lib/goBack";
 import { music } from "../lib/music";
 import { getStory, markOpened, Story } from "../lib/stories";
 import { storyTypeName } from "../lib/storyTypes";
@@ -13,6 +14,8 @@ import SettingTab from "./SettingTab";
 
 interface Props {
   storyId: string;
+  /** False while the story is open but hidden behind Settings or About (decision 157). */
+  showing: boolean;
   /** Settings → Appearance → Background art (spec 12.3). */
   artOn: boolean;
   onBack: () => void;
@@ -31,13 +34,15 @@ const TABS: { id: Tab; label: MessageKey; icon: React.ReactNode }[] = [
   { id: "setting", label: "tabs.setting", icon: <MapTrifoldIcon className="tab-icon" aria-hidden /> },
 ];
 
-export default function StoryWorkspace({ storyId, artOn, onBack, registerLeaveGuard }: Props) {
+export default function StoryWorkspace({ storyId, showing, artOn, onBack, registerLeaveGuard }: Props) {
   const [story, setStory] = useState<Story | null>(null);
   const [ready, setReady] = useState<StoryReadiness | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("novel");
   const [settingVersion, setSettingVersion] = useState(0);
   const [draftVersion, setDraftVersion] = useState(0);
+  /** Goes up when a chapter was reopened: every tab then loads the story's files again (spec 5.8). */
+  const [restored, setRestored] = useState(0);
   const [settingDirty, setSettingDirty] = useState(false);
   /** A block is being written; leaving stops and discards it (decisions 38, 59). */
   const [writing, setWriting] = useState(false);
@@ -60,11 +65,13 @@ export default function StoryWorkspace({ storyId, artOn, onBack, registerLeaveGu
     if (!guarded) setPendingLeave(null);
   }, [guarded]);
 
-  // Music belongs to the open story: leaving it in any way pauses the music, and coming back resumes it (decision 132).
+  // Music belongs to the story's pages: leaving them in any way pauses the music, also for
+  // Settings and About, which only hide the story; coming back resumes it (decision 132).
   useEffect(() => {
+    if (!showing) return;
     music.enterStory(storyId);
     return () => music.leaveStory();
-  }, [storyId]);
+  }, [storyId, showing]);
 
   const refreshReadiness = useCallback(async () => {
     setReady(await getReadiness(storyId));
@@ -73,6 +80,8 @@ export default function StoryWorkspace({ storyId, artOn, onBack, registerLeaveGu
   useEffect(() => {
     (async () => {
       try {
+        // A reopen that stopped part-way is finished before any page reads the story (spec 5.8).
+        await finishReopen(storyId);
         // Opening counts for the bookshelf order (decision 109). Only for the order: a
         // story.json that cannot be written (locked, disk full) still opens (CR-04).
         setStory(await markOpened(storyId).catch(() => getStory(storyId)));
@@ -81,6 +90,18 @@ export default function StoryWorkspace({ storyId, artOn, onBack, registerLeaveGu
         setError(e instanceof Error ? e.message : String(e));
       }
     })();
+  }, [storyId, refreshReadiness]);
+
+  /** After a reopen the setting, characters and chapters on disk have changed under every tab. */
+  const reload = useCallback(async () => {
+    try {
+      setStory((await finishReopen(storyId)) ?? (await getStory(storyId)));
+      await refreshReadiness();
+      setSettingDirty(false);
+      setRestored((v) => v + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
   }, [storyId, refreshReadiness]);
 
   if (error) {
@@ -133,6 +154,7 @@ export default function StoryWorkspace({ storyId, artOn, onBack, registerLeaveGu
       {/* All tabs stay mounted, so unsaved edits survive switching tabs. */}
       <div role="tabpanel" className="tabpanel" hidden={tab !== "novel"}>
         <NovelTab
+          key={restored}
           story={story}
           ready={ready}
           onGoTo={setTab}
@@ -140,13 +162,15 @@ export default function StoryWorkspace({ storyId, artOn, onBack, registerLeaveGu
           onDraftChanged={() => setDraftVersion((v) => v + 1)}
           onWritingChange={setWriting}
           onSummarizingChange={setSummarizing}
+          onRestored={reload}
         />
       </div>
       <div role="tabpanel" className="tabpanel" hidden={tab !== "characters"}>
-        <CharactersTab story={story} artOn={artOn} settingVersion={settingVersion} onChanged={refreshReadiness} />
+        <CharactersTab key={restored} story={story} artOn={artOn} settingVersion={settingVersion} onChanged={refreshReadiness} />
       </div>
       <div role="tabpanel" className="tabpanel" hidden={tab !== "setting"}>
         <SettingTab
+          key={restored}
           story={story}
           draftVersion={draftVersion}
           writing={writing}

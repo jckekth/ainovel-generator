@@ -136,6 +136,7 @@
   ],
   "settingDefaults": { "tone": ["Hot-blooded"] },
   "rules": { "mainCharacterRequired": ["class"], "defaultAge": 20 },
+  "randomize": { "world": ["races", "adventurer_ranks", "magic_system", "magic_commonness", "factions", "main_character_difficulties"], "mood": ["world_danger", "character_mortality", "power_growth"], "roll": ["race", "class", "magic_affinity"], "write": ["faction"], "age": [16, 45] },
   "imageStyle": "Classic fantasy oil painting with rich colour, dramatic light and detailed armour, cloth and landscape, like a painted fantasy book cover.",
   "prompt": [
     "This is a Western-style fantasy novel. Never use cultivation words or ideas (qi, meridians, sects, dao, cultivation realms), also when the novel is written in Chinese.",

@@ -137,8 +137,8 @@ test("E2E-52: the story's background and the character's figure show, and Backgr
 
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("group", { name: "Background art" }).getByText("Off", { exact: true }).click();
+  // The story stayed open behind the other page (decision 157).
   await page.getByRole("button", { name: "Stories", exact: true }).click();
-  await page.getByRole("button", { name: /^Open Art Check/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Art Check" })).toBeVisible();
   await expect(page.locator(".story-art")).toHaveCount(0);
 });

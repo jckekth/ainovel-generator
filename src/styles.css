@@ -1801,3 +1801,89 @@ svg.chapter-num {
     transform: none;
   }
 }
+
+/* Decision 164: the action or opening the AI would choose. A quiet tag, so it reads as advice, not as the only choice. */
+.suggestion-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-2);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.suggestion-tag .btn-icon {
+  width: 0.9em;
+  height: 0.9em;
+}
+.price-fields {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.price-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.9em;
+}
+.price-fields input {
+  width: 140px;
+}
+
+/* Spec 5.8: going back deletes text, so its buttons are outlined in the red kept for deleting (spec 12.2),
+   quieter than the solid buttons that move the story on. */
+.btn.danger-outline {
+  background: transparent;
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.btn.danger-outline:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+.chapter-text .link.rewind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0 0;
+  font-family: var(--ui);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.chapter-text .link.rewind:hover {
+  color: var(--danger);
+}
+.panel.reopen {
+  margin-top: 24px;
+}
+.panel.reopen p {
+  margin-top: 0;
+}
+
+/* Decision 167: "Write the rest to match" sits above the form it fills. */
+.panel.write-rest p {
+  margin-top: 0;
+}
+.panel.write-rest .result {
+  margin-bottom: 0;
+}
+
+/* Spec 15: the characters to take into a new story, one tick box each. */
+.copy-characters {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.copy-characters .check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}

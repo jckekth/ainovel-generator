@@ -137,10 +137,12 @@
   ],
   "settingDefaults": { "tone": ["Happy", "Humorous"] },
   "rules": { "minAge": 18, "defaultAge": 25 },
+  "randomize": { "world": ["era_and_place", "era_and_place_details", "trope"], "mood": ["world_supportiveness", "relationship_pace", "rivals", "ending_tendency"], "roll": ["body_build", "hair_length", "love_language", "attachment_style"], "write": ["occupation", "hair_colour", "appearance_notes"], "age": [20, 38] },
   "imageStyle": "Soft watercolour illustration with warm pastel light and gentle brushwork, like the cover of a romance novel.",
   "prompt": [
     "This is a romance novel. The heart of every chapter is how the relationships between the characters change, shown through daily life, dialogue and small gestures.",
     "Let affection and the relationship stage move at the pace the setting asks for; do not rush past stages.",
+    "Relationships can get worse as well as better: arguments, coldness, jealousy, betrayal, rejection and falling affection are part of romance. When the direction or the story turns a relationship sour, let it be truly sour, and do not mend it in the same block.",
     "Every character is an adult (18 or older). Intimate scenes fade to black.",
     "Keep each character's love language, attachment style and flaws visible in how they act."
   ]

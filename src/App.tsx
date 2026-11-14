@@ -12,23 +12,35 @@ import Settings from "./pages/Settings";
 import About from "./pages/About";
 import BookOpening from "./components/BookOpening";
 
-type View =
-  | { name: "stories" }
-  | { name: "story"; id: string }
-  | { name: "settings"; firstRun?: boolean }
-  | { name: "about" };
+type Page = "stories" | "settings" | "about";
 
 export default function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [hasKey, setHasKey] = useState(false);
-  const [view, setView] = useState<View>({ name: "stories" });
+  const [page, setPage] = useState<Page>("stories");
+  /**
+   * The open story. It belongs to Stories and stays open, hidden, behind Settings
+   * and About, so coming back finds it as it was (spec 12.1, decision 157).
+   */
+  const [storyId, setStoryId] = useState<string | null>(null);
+  const [firstRun, setFirstRun] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  /** Set by an open story that has unsaved edits; asks before the page changes. */
+  /** Set by an open story that has unsaved edits or a running AI call; asks before the story closes. */
   const leaveGuard = useRef<((leave: () => void) => void) | null>(null);
   const registerLeaveGuard = useCallback((guard: ((leave: () => void) => void) | null) => {
     leaveGuard.current = guard;
   }, []);
-  const navigate = (next: View) => (leaveGuard.current ? leaveGuard.current(() => setView(next)) : setView(next));
+  const closeStory = () => setStoryId(null);
+  const navigate = (next: Page) => {
+    setFirstRun(false);
+    // Stories, clicked while the story is showing, goes to the bookshelf: that is leaving the story (spec 9).
+    if (next === "stories" && page === "stories" && storyId) {
+      if (leaveGuard.current) leaveGuard.current(closeStory);
+      else closeStory();
+      return;
+    }
+    setPage(next);
+  };
 
   useEffect(() => {
     (async () => {
@@ -44,7 +56,8 @@ export default function App() {
         // A brand-new install starts on the settings page, because nothing can
         // be generated without an API key.
         if (!key && (await listStories()).length === 0) {
-          setView({ name: "settings", firstRun: true });
+          setPage("settings");
+          setFirstRun(true);
         }
       } catch (e) {
         setLoadError(e instanceof Error ? e.message : String(e));
@@ -78,13 +91,13 @@ export default function App() {
   }
   if (!settings) return <div className="boot">{t("common.loading")}</div>;
 
-  /** The page the navigation marks as current; a story belongs to Stories. */
-  const section = view.name === "story" ? "stories" : view.name;
-  const navLink = (name: "stories" | "settings" | "about", icon: React.ReactNode, label: string, extra?: React.ReactNode) => (
+  /** The story's pages are showing: the story is open and Stories is the current page. */
+  const inStory = page === "stories" && storyId !== null;
+  const navLink = (name: Page, icon: React.ReactNode, label: string, extra?: React.ReactNode) => (
     <button
-      className={section === name ? "nav-link active" : "nav-link"}
-      aria-current={section === name ? "page" : undefined}
-      onClick={() => navigate({ name })}
+      className={page === name ? "nav-link active" : "nav-link"}
+      aria-current={page === name ? "page" : undefined}
+      onClick={() => navigate(name)}
     >
       {icon}
       {label}
@@ -109,36 +122,38 @@ export default function App() {
         </div>
       </nav>
 
-      <main className="main" key={view.name === "story" ? `story-${view.id}` : view.name}>
-        {view.name === "stories" && (
-          <StoryList
-            hasKey={hasKey}
-            onOpen={(id) => setView({ name: "story", id })}
-            onOpenSettings={() => setView({ name: "settings" })}
-          />
-        )}
-        {/* Decision 102: the book opens over the page while the story loads behind it. */}
-        {view.name === "story" && <BookOpening key={`open-${view.id}`} storyId={view.id} />}
-        {view.name === "story" && (
+      {/* Decision 157: the open story is only hidden behind Settings and About, never closed by them. */}
+      {storyId && (
+        <main className="main" key={`story-${storyId}`} hidden={!inStory}>
+          {/* Decision 102: the book opens over the page while the story loads behind it. */}
+          <BookOpening key={`open-${storyId}`} storyId={storyId} />
           <StoryWorkspace
-            key={view.id}
-            storyId={view.id}
+            key={storyId}
+            storyId={storyId}
+            showing={inStory}
             artOn={settings.backgroundArt}
-            onBack={() => setView({ name: "stories" })}
+            onBack={closeStory}
             registerLeaveGuard={registerLeaveGuard}
           />
-        )}
-        {view.name === "settings" && (
-          <Settings
-            settings={settings}
-            firstRun={!!view.firstRun}
-            hasKey={hasKey}
-            onChange={updateSettings}
-            onKeyChange={setHasKey}
-          />
-        )}
-        {view.name === "about" && <About />}
-      </main>
+        </main>
+      )}
+      {!inStory && (
+        <main className="main" key={page}>
+          {page === "stories" && (
+            <StoryList hasKey={hasKey} onOpen={setStoryId} onOpenSettings={() => setPage("settings")} />
+          )}
+          {page === "settings" && (
+            <Settings
+              settings={settings}
+              firstRun={firstRun}
+              hasKey={hasKey}
+              onChange={updateSettings}
+              onKeyChange={setHasKey}
+            />
+          )}
+          {page === "about" && <About />}
+        </main>
+      )}
     </div>
   );
 }

@@ -111,6 +111,29 @@ describe("draft/draft.json (spec 3, 5.1)", () => {
     });
   });
 
+  it("keeps the recommended action of a saved version, and drops a place that is not an action (decision 164)", async () => {
+    const story = await newStory();
+    const draft = (recommended: unknown) =>
+      JSON.stringify({ chapter: 1, blocks: [{ direction: "", versions: [{ text: "A", actions: ["Climb", "Wait"], recommended }], chosen: 0 }] });
+    const saved = async () => (await loadDraft(story)).blocks[0].versions[0];
+
+    await store.writeText(draftPath(story.id), draft(1));
+    expect((await saved()).recommended).toBe(1);
+    for (const bad of [2, -1, "1", 0.5, null]) {
+      await store.writeText(draftPath(story.id), draft(bad));
+      expect("recommended" in (await saved()), String(bad)).toBe(false);
+    }
+  });
+
+  it("the recommended place follows its action when a broken action before it is dropped (CR6-08)", async () => {
+    const story = await newStory();
+    await store.writeText(
+      draftPath(story.id),
+      JSON.stringify({ chapter: 1, blocks: [{ direction: "", versions: [{ text: "A", actions: [3, "Climb", "Wait"], recommended: 2 }], chosen: 0 }] }),
+    );
+    expect((await loadDraft(story)).blocks[0].versions[0]).toMatchObject({ actions: ["Climb", "Wait"], recommended: 1 });
+  });
+
   it("explains a corrupt draft in plain words", async () => {
     const story = await newStory();
     await store.writeText(draftPath(story.id), "{ not json");

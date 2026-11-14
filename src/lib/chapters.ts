@@ -9,6 +9,7 @@
  *                  body: the AI's chapter summary
  *   review.json    the AI's proposed character changes (see endChapter.ts)
  *   snapshot/      setting.md and characters/ as they were at the chapter's end
+ *   before/, blocks.json   what reopening the chapter needs (see goBack.ts)
  *
  * The story's "story so far" summary is stories/<id>/summary.md, and its used
  * scenes list (spec 6.4) is stories/<id>/scenes.md, one "- " line per scene.
@@ -62,6 +63,8 @@ export interface ChapterSummary {
   summary: string;
   /** Two or three ways the next chapter could open (decision 65). Empty for chapters ended before them. */
   openings?: string[];
+  /** The place in `openings` of the one the AI recommends (decision 164); missing when it marked none. */
+  recommendedOpening?: number;
   /** Every AI call of the chapter, End Chapter included (spec 6.6). Missing for chapters ended before phase 6. */
   tokens?: Tokens;
   /** The chapter's key scene for its Lite picture, in English (spec 14.2). Missing when none was asked for. */
@@ -77,6 +80,9 @@ export async function readChapterSummary(storyId: string, n: number): Promise<Ch
   const doc = parseMarkDoc(await store.readText(summaryPath(storyId, n)));
   const title = String(doc.header.title ?? "").trim() || defaultTitle(n);
   const summary: ChapterSummary = { title, summary: doc.body.trim(), openings: lines(doc.header.openings) };
+  // Saved counting from 1, as the AI gives it and as a person reading the file would count.
+  const best = Number(doc.header.recommended_opening);
+  if (Number.isInteger(best) && best >= 1 && best <= (summary.openings?.length ?? 0)) summary.recommendedOpening = best - 1;
   const tokens = readTokens(doc.header.tokens);
   if (tokens) summary.tokens = tokens;
   const picture = String(doc.header.picture ?? "").trim();
@@ -88,6 +94,7 @@ export async function saveChapterSummary(storyId: string, n: number, s: ChapterS
   const title = s.title.trim() || defaultTitle(n);
   const openings = lines(s.openings);
   const header: Record<string, unknown> = openings.length ? { title, openings } : { title };
+  if (s.recommendedOpening !== undefined && s.recommendedOpening < openings.length) header.recommended_opening = s.recommendedOpening + 1;
   if (s.tokens) header.tokens = s.tokens;
   if (s.picture?.trim()) header.picture = s.picture.trim();
   await store.writeText(summaryPath(storyId, n), formatMarkDoc({ header, body: s.summary.trim() }));

@@ -14,6 +14,7 @@ import { Character, listCharacters, newCharacter } from "./characters";
 import { draftPath, loadDraft } from "./draft";
 import {
   acceptEpilogue,
+  approveAll,
   approveProposal,
   buildEndChapterPrompt,
   checkProposals,
@@ -672,6 +673,73 @@ describe("End Chapter flow (spec 5.4, decision 50)", () => {
     // Saved from the form after editing: counts as accepted.
     await markAccepted(story.id, 1, proposal.id);
     expect((await loadReview(story.id, 1)).proposals.find((p) => p.id === proposal.id)?.status).toBe("approved");
+  });
+
+  it("reads the recommended opening, counted from 1, and saves it with the summary (spec 5.4, decision 164)", async () => {
+    const answer = (best: unknown) => parseEndChapter(JSON.stringify({ ...END_CHAPTER, recommended_opening: best }));
+    expect(answer(2).recommendedOpening).toBe(1);
+    expect(answer("1").recommendedOpening).toBe(0);
+    // Outside the list, or missing: no opening is marked.
+    for (const bad of [0, 3, 1.5, "second", null]) expect("recommendedOpening" in answer(bad), String(bad)).toBe(false);
+    expect("recommendedOpening" in parseEndChapter(JSON.stringify(END_CHAPTER))).toBe(false);
+
+    stubAi((kind) => (kind === "end-chapter" ? JSON.stringify({ ...END_CHAPTER, recommended_opening: 2 }) : BLOCK));
+    const story = await readyStory();
+    await endChapter(story, await writeBlocks(story));
+    expect(await readChapterSummary(story.id, 1)).toMatchObject({
+      openings: ["Lin Feng begins training at dawn", "A rival clan arrives at the gate"],
+      recommendedOpening: 1,
+    });
+  });
+
+  it("asks for the recommended opening only where it asks for openings (decisions 125, 164)", async () => {
+    const fetch = stubDefaultAi();
+    const story = await readyStory();
+    await endChapter(story, await writeBlocks(story));
+    const system = sentMessages(fetch, fetch.mock.calls.length - 1)[0].content;
+    expect(system).toContain('"next_openings": ["..."], "recommended_opening": 1, ');
+    expect(system).toContain("- recommended_opening: the number (1, 2 or 3) of the opening in next_openings");
+  });
+
+  it("Approve all approves every proposal still waiting, and finishes the review (spec 5.4, decision 158)", async () => {
+    stubDefaultAi();
+    const story = await readyStory();
+    await endChapter(story, await writeBlocks(story));
+    const { review, left } = await approveAll(story, 1);
+    expect(left).toEqual([]);
+    expect(review.proposals.map((p) => p.status)).toEqual(["approved", "approved"]);
+    expect(reviewDone(review)).toBe(true);
+    const { characters } = await listCharacters(story);
+    expect(characters.find((c) => c.isMain)?.values.condition).toBe("Wounded");
+    expect(characters.some((c) => c.values.name === "Elder Wu")).toBe(true);
+  });
+
+  it("Approve all leaves a rejected proposal rejected (decision 158)", async () => {
+    stubDefaultAi();
+    const story = await readyStory();
+    await endChapter(story, await writeBlocks(story));
+    await rejectProposal(story.id, 1, "new-2");
+    const { review } = await approveAll(story, 1);
+    expect(review.proposals.map((p) => p.status)).toEqual(["approved", "rejected"]);
+    expect((await listCharacters(story)).characters.some((c) => c.values.name === "Elder Wu")).toBe(false);
+  });
+
+  it("Approve all leaves a new character that fails the form's checks for the user, and names it (decision 158)", async () => {
+    stubAi((kind) =>
+      kind === "end-chapter"
+        ? JSON.stringify({ ...END_CHAPTER, new_characters: [{ name: "Elder Wu", fields: { cultivation_rank: "God" }, background: "", reason: "" }] })
+        : BLOCK,
+    );
+    const story = await readyStory();
+    await endChapter(story, await writeBlocks(story));
+    const { review, left } = await approveAll(story, 1);
+    expect(left).toEqual(["Elder Wu"]);
+    expect(review.proposals.map((p) => [p.kind, p.status])).toEqual([
+      ["change", "approved"],
+      ["new", "pending"],
+    ]);
+    expect(reviewDone(review)).toBe(false);
+    expect((await listCharacters(story)).characters.some((c) => c.values.name === "Elder Wu")).toBe(false);
   });
 
   it("saves an accepted new character", async () => {

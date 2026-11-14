@@ -34,8 +34,8 @@ test("E2E-57: music comes in only at a peak, plays on, pauses when the story is 
   await expect(musicState(page)).toHaveAttribute("data-music", "battle playing");
   await page.getByRole("button", { name: "About" }).click();
   await expect(musicState(page)).toHaveAttribute("data-music", "battle paused");
+  // The story stayed open behind the other page (decision 157).
   await page.getByRole("button", { name: "Stories" }).click();
-  await page.getByRole("button", { name: /^Open Azure Peaks/ }).click();
   await expect(musicState(page)).toHaveAttribute("data-music", "battle playing");
 
   // A new peak takes over from the battle.
@@ -56,8 +56,8 @@ test("E2E-58: turning music off stops it at once, and nothing plays while it is 
   await expect(musicState(page)).toHaveAttribute("data-music", "");
   await expect(sound.getByLabel(/Music volume/)).toBeDisabled();
 
+  // The story stayed open behind the other page (decision 157).
   await page.getByRole("button", { name: "Stories" }).click();
-  await page.getByRole("button", { name: /^Open Azure Peaks/ }).click();
   await openTab(page, "Novel");
   await writeBlock(page, "Another battle on the bridge.", 2);
   await expect(musicState(page)).toHaveAttribute("data-music", "");

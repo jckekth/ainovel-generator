@@ -307,6 +307,25 @@ Run against `npm run dev` with a fresh browser profile per test, so each test st
 | E2E-62 | A refused picture says why with Try again, the block's text stays, and the next block is written | Spec 14.4, decision 147 |
 | E2E-63 | Lite draws no picture under blocks, and one at End Chapter from the chapter's scene, shown in the review | Spec 14.2, 14.3 |
 | E2E-64 | With pictures on None, writing a block and ending the chapter send no picture request | Spec 14.1, phase 8 acceptance check |
+| E2E-65 | An open story stays open behind Settings and About: Stories returns to the same tab with unsaved Setting edits and the typed direction, with no question asked; Stories clicked inside the story asks about the edits and goes to the bookshelf | Spec 9, 12.1, decision 157 |
+| E2E-66 | A block started before opening Settings has finished when the user comes back | Decision 157 |
+| E2E-67 | Approve all answers every proposal in one click, the chapter can be finished and the new character exists | Spec 5.4, decision 158 |
+| E2E-68 | OpenAI and DeepSeek base URLs offer "Use recommended", which fills the Model field; the mock's base URL offers none; the setup guide names the same model | Spec 9, decision 159 |
+| E2E-69 | With notifications on, nothing is sent while the window is in front; behind another window a finished block and a ready review each send one | Spec 9, decision 161 |
+| E2E-70 | Notifications are off by default and send nothing; when the system refuses, the switch stays off and says what to do | Spec 9, decision 161 |
+| E2E-71 | With both prices typed, the block, the action bar, the review and the chapter reader show the cost after the tokens, also for a story that was open while the price was set; with one price missing, tokens only | Spec 6.6, decision 160 |
+| E2E-72 | "Use recommended" fills in the model's price; an unknown model empties it with the hint; a typed price stays through a change of provider and model; emptying both fields brings the known price back; saved prices survive a reload | Spec 9, decision 160 |
+| E2E-73 | Exactly one suggested action, not the first, carries Recommended; picking it sends the action alone; after End Chapter one of the two openings carries it | Spec 5.1, 5.4, 6.3, decision 164 |
+| E2E-74 | Rewind to here on every block but the latest; Go back in the confirmation changes nothing; rewinding to block 1 of 3 leaves one block, keeps the chapter's tokens, puts the dropped direction in the box, and survives a reload | Spec 5.8, decision 162 |
+| E2E-75 | Restart chapter returns to the Start chapter screen, and the setting and its language are open again | Spec 5.8, 8.1 |
+| E2E-76 | Reopen chapter 1 of two finished chapters with a third in progress: the confirmation names the deleted chapter, the chapter in progress and the undone changes; chapter 1 is the draft with its blocks, the chapter list is empty, Elder Wu is gone; then rewind, write another way and end the chapter again | Spec 5.8, decision 163 |
+| E2E-77 | A chapter without `before/` and `blocks.json` shows the line that says why and no Reopen button | Spec 5.8 |
+| E2E-78 | A `reopen.json` left behind is finished when the story is opened: the chapter is the draft and no longer in the list | Spec 5.8 |
+| E2E-79 | Randomize mood five times changes the tone and difficulty and never the world background or sects; Randomize world then changes those and leaves the mood | Spec 8, decision 166 |
+| E2E-80 | Ten Randomize character rolls give ten different characters and leave a typed text alone; Random traits changes only the traits; Write the rest to match fills every text from the rolled traits, shows its tokens, and sends the typed text as something to write differently from | Spec 7.1, decision 167 |
+| E2E-81 | New story from this one: the main character is ticked and fixed, a character can be unticked, a title is needed; the new story has the same world, only the ticked characters and no chapters; the old story keeps its chapter and characters | Spec 15, decision 165 |
+| E2E-82 | After a rewind the dropped direction is in the box; Regenerate block writes a new version and leaves that direction in the box | Spec 5.2, 5.8, decision 172 |
+| E2E-83 | "abc" in a price field shows "That is not a price" and no cost; "0,5" is saved and shown as 0.5 and the cost appears; the End Chapter confirmation names Reopen | Spec 9, decision 172 |
 | E2E-56 | A General story: the setting starts empty with no Randomize, and Save refuses until the genre and style and the world are filled; the main character starts empty with no Random name and needs only a name; Write stays off until a direction is typed, for the first block, the next block and chapter 2; no suggestions under a block and no chapter openings | Spec 5.1, 7.7, 8.6, decisions 125, 126, 128 |
 | E2E-44 | Before chapter 1, Randomize and the language field work; after chapter 1 ends, the setting is editable but the language is disabled with its note and Randomize is gone | Decision 89 |
 | E2E-43 | A story whose `story.json` and `setting.md` say 日本語 (Japanese) opens, shows the language on the Setting tab, and writes a block with the Japanese prose rule and English choice values | Decision 71 |
@@ -336,7 +355,7 @@ Built on 2026-11-01; the tests are in `src/lib/pictures.test.ts` (U-PI), the End
 
 | Key | Models | Chat completion |
 | --- | --- | --- |
-| `sk-test-valid` | 4 models | A normal block; echoes the direction and hint it was given; two of its three actions have notes. Every complete stream ends with `finish_reason: "stop"`, a usage report (1,200 input, 300 output tokens) when `stream_options.include_usage` is asked for, and `[DONE]` |
+| `sk-test-valid` | 4 models | A normal block; echoes the direction and hint it was given; two of its three actions have notes, and the second is marked `BEST:` (decision 164). Every complete stream ends with `finish_reason: "stop"`, a usage report (1,200 input, 300 output tokens) when `stream_options.include_usage` is asked for, and `[DONE]` |
 | `sk-test-no-usage` | 4 models | A normal block with no usage report, so tokens are estimated (spec 6.6) |
 | `sk-test-rejects-usage` | 4 models | A 400 naming `stream_options` when it is sent, a normal block without it (decision 87) |
 | `sk-test-one-model`, `sk-test-no-models` | 1 model, none | A normal block |
@@ -359,7 +378,7 @@ Built on 2026-11-01; the tests are in `src/lib/pictures.test.ts` (U-PI), the End
 | `sk-test-image-error` | 4 models | A normal block; every picture request gets 500 |
 | anything else | 401 | 401 |
 
-Every key that writes blocks also answers the End Chapter call (a fixed JSON answer: one valid change for the main character, one invalid change that the app drops, a new character "Elder Wu", the used scenes it was sent plus one for the chapter, and two openings for the next chapter: "Train with Elder Wu at dawn (after chapter N)" and "Go back down the mountain to the village") and the epilogue call. A key may end in `~<tag>`; the tag does not change the behaviour, and `GET /v1/_last-request` with that key returns the last chat request body it sent (`GET /v1/_last-image-request` the last picture request). Every key that answers with models also answers picture requests with a small PNG, unless its row says otherwise. The fourth model, `mock-image-1`, is for the image model setting.
+Every key that writes blocks also answers the End Chapter call (a fixed JSON answer: one valid change for the main character, one invalid change that the app drops, a new character "Elder Wu", the used scenes it was sent plus one for the chapter, and two openings for the next chapter: "Train with Elder Wu at dawn (after chapter N)" and "Go back down the mountain to the village", the second one recommended) and the epilogue call. A key may end in `~<tag>`; the tag does not change the behaviour, and `GET /v1/_last-request` with that key returns the last chat request body it sent (`GET /v1/_last-image-request` the last picture request). Every key that answers with models also answers picture requests with a small PNG, unless its row says otherwise. The fourth model, `mock-image-1`, is for the image model setting.
 
 The E2E browser runs with the `en-US` locale (`playwright.config.ts`), because the UI language follows the system's on first launch (spec 11).
 
@@ -427,6 +446,31 @@ Built on 2026-10-30; the tests are in `src/lib/general.test.ts` (U-GN), C-CFG ge
 - **Unit (U-GN):** the setting and main character start empty; the block prompt asks for no suggested actions but keeps the marker and the death flag; the End Chapter prompt asks for no openings; a block without a direction is refused; actions and openings the AI sends anyway are dropped; regenerate needs no new direction.
 - **Mock AI:** follows the prompt: no actions when the block prompt says not to suggest, no `next_openings` unless asked for.
 - **Manual:** with a real provider, a chapter in an unusual genre keeps to the genre and style and the rules of this world.
+
+### Phase 9: alpha feedback (v0.4)
+
+Planned on 2026-11-11. Write these with each group of the phase file.
+
+Group A built on 2026-11-11; its tests are in `src/lib/models.test.ts` (U-MD), `src/lib/notify.test.ts` (U-NT), additions to U-EC (Approve all) and the settings tests, and `e2e/feedback.spec.ts` (E2E-65 to E2E-70). The E2E notification tests replace the browser's `Notification` and `document.hasFocus` with stand-ins that record what would be shown; `switchKey` in `e2e/helpers.ts` now expects Stories to return to the open story.
+
+Group B built on 2026-11-11; its tests are additions to U-TK (cost), U-MD (known prices), U-AI (prices in a model list), U-BL, U-DR and U-NV (the recommended action), U-CP and U-EC (the recommended opening), U-PR (the BEST rule) and the settings tests, and E2E-71 to E2E-73.
+
+- **Mock server:** the second action line starts with `BEST: ` (so "not always the first" can be tested); the End Chapter answer adds `recommended_opening: 2`. Still to come with group D: a fixed JSON answer for "Write the rest to match" that echoes the traits it was sent.
+- **Unit, block and draft:** the BEST mark is read and removed, with and without a note, behind a list marker, in bold and in Chinese; the first of two marks counts, none means no label, a star is not the mark, and it is never part of the direction; rewinding drops the later blocks and keeps the tokens; restarting leaves an empty draft and an unlocked setting.
+Group C built on 2026-11-11; its tests are in `src/lib/goBack.test.ts` (U-GB, 21 tests) and E2E-74 to E2E-78. The E2E tests change the story's files in the browser's storage to stand in for a chapter from an older app and for a reopen that stopped.
+
+- **Unit, End Chapter and chapters:** `before/` holds the setting, characters, summary and scenes as they were before the AI call; `blocks.json` holds the chosen versions; reopening restores all four, removes later characters, deletes that chapter and the later ones, restores the draft and pictures, and sets the chapter count and ending; a reopen stopped after any step is finished on the next open; a chapter without the files cannot be reopened; Approve all skips an invalid new character.
+- **Unit, settings and tokens:** cost from tokens and prices, its rounding, nothing with a price missing; prices filled from the table and from OpenRouter's list, a typed price kept; the recommended model per base URL and none for an unknown one.
+Group D built on 2026-11-11; its tests are in `src/lib/randomize.test.ts` (U-RZ), `src/lib/characterText.test.ts` (U-CT), `src/lib/copyStory.test.ts` (U-CO) and E2E-79 to E2E-81. E2E-37, E2E-44 and E2E-56 now name the two Setting dice. The mock AI answers "Write the rest to match" (a system message starting "You are filling in a character sheet") with every field the prompt asks for, each echoing the traits it was sent.
+
+Fixes of 2026-11-13 (decision 172): additions to U-TK (a typed price: comma, empty, text, negative), U-RZ (every opposite pair names two traits of the pool; 2,000 rolls in each language hold no pair) and E2E-82, E2E-83.
+
+Fix of 2026-11-14 (decision 173): additions to U-BL (a first-place mark is moved to each of the three places over many texts, with its note; another place, no mark and a single action are left alone; the same text gives the same order) and U-NV (the moved place is what the version saves).
+
+- **Unit, Randomize:** every setting field of every type is in at most one part; Randomize mood never returns what is shown and only values the field allows; Randomize world leaves mood fields alone; a rolled character has only allowed values, an age in the type's range (18 or more in romance) and three different traits; the trait pool is complete in three languages; the prompt of "Write the rest to match" carries the rolled values and the texts to avoid.
+- **Unit, stories:** a copied story has the setting, notes and ticked characters, no chapters, summary or scenes, and has not started; the old story's files are unchanged.
+- **E2E:** Settings and back keeps the story, its tab and typed text; Approve all; Use recommended and the price under a block; the Recommended label; rewind, restart and reopen; the two setting dice; Randomize character; New story from this one.
+- **Manual:** notifications in the real app; the price against a real bill; variety of real "Write the rest to match" answers.
 
 ## 6. Rules
 

@@ -1,4 +1,5 @@
 {
+  "randomize": { "mood": ["tone"], "roll": ["moral_alignment", "charisma"], "write": ["goals_and_fears", "speech_style", "appearance"] },
   "setting": [
     { "key": "language", "label": "Language of the novel", "type": "language", "section": "Story", "required": true },
     {

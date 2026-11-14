@@ -26,7 +26,7 @@ The app is ready to hand to another person: budgets work, errors are clear, and 
 - [ ] Switching the budget from Lean to Rich changes the size of the request as the spec's table describes.
 - [ ] A ten-chapter story stays consistent, and the request size at chapter 10 is close to that at chapter 2.
 - [ ] Every error the app can show names what went wrong and what to do next.
-- [ ] The installer installs the app on a clean Windows machine, and the app starts from the Start menu.
+- [x] The installer installs the app on a clean Windows machine, and the app starts from the Start menu. *(confirmed by the user, 2026-11-11)*
 - [ ] Uninstalling removes the app; story data in the data folder is left in place.
 
 ## How to check

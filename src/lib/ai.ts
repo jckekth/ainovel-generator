@@ -145,6 +145,23 @@ async function statusError(
 
 /** Returns the model ids the key can use, sorted by name. Also serves as the connection test. */
 export async function listModels(config: AiConfig): Promise<string[]> {
+  return (await listModelsWithPrices(config)).ids;
+}
+
+/** A price per token as a provider's model list gives it (a number or a string), as dollars per 1 million tokens. */
+function perMillion(value: unknown): number | undefined {
+  const perToken = typeof value === "string" && value.trim() ? Number(value) : value;
+  if (typeof perToken !== "number" || !Number.isFinite(perToken) || perToken < 0) return undefined;
+  return Math.round(perToken * 1_000_000 * 1e6) / 1e6;
+}
+
+/**
+ * The model ids, and the price of each model whose entry carries one: OpenRouter's list has
+ * `pricing.prompt` and `pricing.completion` in dollars per token (spec 9, decision 160).
+ */
+export async function listModelsWithPrices(
+  config: AiConfig,
+): Promise<{ ids: string[]; prices: Record<string, { input: number; output: number }> }> {
   checkConfig(config);
 
   let response: Response;
@@ -160,11 +177,17 @@ export async function listModels(config: AiConfig): Promise<string[]> {
   if (!response.ok) throw await statusError(response, "models");
 
   try {
-    const body = (await response.json()) as { data?: { id?: unknown }[] };
-    const ids = (body.data ?? [])
-      .map((m) => m.id)
-      .filter((id): id is string => typeof id === "string");
-    return ids.sort((a, b) => a.localeCompare(b));
+    const body = (await response.json()) as { data?: { id?: unknown; pricing?: { prompt?: unknown; completion?: unknown } }[] };
+    const ids: string[] = [];
+    const prices: Record<string, { input: number; output: number }> = {};
+    for (const m of body.data ?? []) {
+      if (typeof m?.id !== "string") continue;
+      ids.push(m.id);
+      const input = perMillion(m.pricing?.prompt);
+      const output = perMillion(m.pricing?.completion);
+      if (input !== undefined && output !== undefined) prices[m.id] = { input, output };
+    }
+    return { ids: ids.sort((a, b) => a.localeCompare(b)), prices };
   } catch {
     throw new AiError(BAD_FORMAT());
   }

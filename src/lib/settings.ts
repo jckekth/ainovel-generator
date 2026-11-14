@@ -1,6 +1,7 @@
 /** Global settings, saved as app-settings.json. The API key is NOT stored here (see secrets.ts). */
 import { detectLocale, isLocale, Locale } from "../i18n";
 import { readJson, store, writeJson } from "./storage";
+import { isPrice } from "./tokens";
 
 export type ContextBudget = "lean" | "balanced" | "rich";
 export type Theme = "light" | "dark";
@@ -30,6 +31,16 @@ export interface AppSettings {
   imageQuality: ImageQuality;
   /** Uses the text AI's base URL and key for pictures too. */
   imageSameAsText: boolean;
+  /** A system notification when the story is waiting for the user (spec 9, decision 161). */
+  notifications: boolean;
+  /**
+   * The model's price in US dollars per 1 million input and output tokens, to show
+   * what a story costs (spec 6.6, decision 160); null when not known.
+   */
+  priceInput: number | null;
+  priceOutput: number | null;
+  /** True when the user typed the prices: then the app never replaces them. */
+  priceTyped: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -47,6 +58,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   imageModel: "gpt-image-1-mini",
   imageQuality: "low",
   imageSameAsText: false,
+  notifications: false,
+  priceInput: null,
+  priceOutput: null,
+  priceTyped: false,
 };
 
 export const FONT_SIZE_MIN = 13;
@@ -71,6 +86,10 @@ export async function loadSettings(): Promise<AppSettings> {
     if (typeof loaded.imageSameAsText !== "boolean") loaded.imageSameAsText = false;
     if (typeof loaded.imageBaseUrl !== "string" || !loaded.imageBaseUrl.trim()) loaded.imageBaseUrl = DEFAULT_SETTINGS.imageBaseUrl;
     if (typeof loaded.imageModel !== "string") loaded.imageModel = DEFAULT_SETTINGS.imageModel;
+    if (typeof loaded.notifications !== "boolean") loaded.notifications = false;
+    if (!isPrice(loaded.priceInput)) loaded.priceInput = null;
+    if (!isPrice(loaded.priceOutput)) loaded.priceOutput = null;
+    if (typeof loaded.priceTyped !== "boolean") loaded.priceTyped = false;
     return loaded;
   } catch {
     return fresh;
@@ -79,6 +98,20 @@ export async function loadSettings(): Promise<AppSettings> {
 
 export async function saveSettings(settings: AppSettings): Promise<void> {
   await writeJson(FILE, settings);
+  for (const listener of listeners) listener(settings);
+}
+
+const listeners = new Set<(settings: AppSettings) => void>();
+
+/**
+ * Calls back after every save. An open story stays open behind Settings (decision 157),
+ * so a page that read a setting once must hear when it changes. Returns a function that stops listening.
+ */
+export function onSettingsSaved(listener: (settings: AppSettings) => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 /** Applies the appearance settings to the page. */

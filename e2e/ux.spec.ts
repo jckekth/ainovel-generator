@@ -80,6 +80,9 @@ test("E2E-35: switching the UI language changes the whole UI, and never a story'
   // Back to English: the story keeps its language.
   await setUiLanguage(page, "設定", "English");
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  // Stories returns to the open story (decision 157); a second click goes to the bookshelf.
+  await page.getByRole("button", { name: "Stories", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "雲海" })).toBeVisible();
   await page.getByRole("button", { name: "Stories", exact: true }).click();
   await expect(page.getByRole("button", { name: /^Open 雲海/ })).toHaveAccessibleName(/繁體中文/);
   await expect(page.getByRole("button", { name: /^Open 雲海/ })).toHaveAccessibleName(/Cultivation/);
@@ -118,7 +121,7 @@ test("E2E-36: a Chinese story sends its setting, characters and choices in Chine
   expect(user).not.toMatch(/status: Alive|gender: (Male|Female)/);
 });
 
-test("E2E-37: Randomize fills another world each time; a new language swaps the untouched text (spec 8)", async ({ page }) => {
+test("E2E-37: Randomize world fills another world each time; a new language swaps the untouched text (spec 8, decision 166)", async ({ page }) => {
   await openApp(page);
   await createStory(page, "Many Worlds");
   await openTab(page, "Setting");
@@ -126,7 +129,7 @@ test("E2E-37: Randomize fills another world each time; a new language swaps the 
   const sects = panel(page).getByLabel(/Major sects and factions/);
   let previous = await background.inputValue();
   for (let i = 0; i < 10; i++) {
-    await panel(page).getByRole("button", { name: "Randomize" }).click();
+    await panel(page).getByRole("button", { name: "Randomize world" }).click();
     await expect(background).not.toHaveValue(previous);
     previous = await background.inputValue();
   }
@@ -263,11 +266,11 @@ test("E2E-43: a story created earlier in Japanese still opens and writes blocks 
   expect(user).toMatch(/gender: (Male|Female)/);
 });
 
-test("E2E-44: once the story has started, the novel's language is fixed and Randomize is gone (decision 89)", async ({ page }) => {
+test("E2E-44: once the story has started, the novel's language is fixed and Randomize world is gone; Randomize mood stays (decisions 89, 166)", async ({ page }) => {
   await readyStory(page);
   // Before the first block: both still work.
   await openTab(page, "Setting");
-  await expect(panel(page).getByRole("button", { name: "Randomize" })).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: "Randomize world" })).toBeVisible();
   await expect(panel(page).getByLabel("Language of the novel")).toBeEnabled();
 
   await openTab(page, "Novel");
@@ -281,7 +284,8 @@ test("E2E-44: once the story has started, the novel's language is fixed and Rand
   await expect(panel(page).getByLabel(/Background summary of the world/)).toBeEnabled();
   await expect(panel(page).getByLabel("Language of the novel")).toBeDisabled();
   await expect(panel(page).getByText("The novel's language is fixed once the story has started.")).toBeVisible();
-  await expect(panel(page).getByRole("button", { name: "Randomize" })).toHaveCount(0);
+  await expect(panel(page).getByRole("button", { name: "Randomize world" })).toHaveCount(0);
+  await expect(panel(page).getByRole("button", { name: "Randomize mood" })).toBeVisible();
 });
 
 test("E2E-45: dialogs take focus, keep Tab inside, and give focus back when closed (CR6-06)", async ({ page }) => {

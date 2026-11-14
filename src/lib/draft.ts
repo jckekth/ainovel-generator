@@ -21,6 +21,8 @@ export interface BlockVersion {
   actions: string[];
   /** A note per action on what it might do; missing in blocks written before decision 86. */
   notes?: string[];
+  /** The place in `actions` of the one the AI recommends (decision 164); missing when it marked none and in older blocks. */
+  recommended?: number;
   /** The AI says the main character died in this version (spec 5.5). Handled in phase 4. */
   died: boolean;
   /** The regenerate hint that produced this version; empty for the first one. */
@@ -102,6 +104,9 @@ function normalizeDraft(raw: unknown, fallbackChapter: number): Draft {
             }
             version.died = version.died || parsed.died;
           }
+          // Read against the raw list, so it still points at the same action if a broken one was dropped.
+          const best = kept.findIndex((x) => x.i === (v as { recommended?: unknown }).recommended);
+          if (best !== -1 && version.actions.length === kept.length) version.recommended = best;
           const tokens = readTokens(v.tokens);
           if (tokens) version.tokens = tokens;
           const mood = readMood(v.mood);

@@ -1,6 +1,6 @@
 # AI Novel Generator: Spec
 
-Last updated: 2026-11-01
+Last updated: 2026-11-11
 
 This file is the source of truth for what the app does. Reasons for the choices are in [decisions.md](decisions.md).
 
@@ -19,6 +19,8 @@ Goals for v0.1, the base version (decision 63):
 v0.2 (phase 6) adds a UI in English, 简体中文 and 繁體中文, curated example sets with Randomize, previous / next chapter links, token use per block and chapter, notes on suggested actions, and visible progress for long steps (spec 5, 6.6, 8, 11).
 
 v0.3 (phase 7) adds a new look: a top navigation bar with an About page, a chapter side list, a black, white and gray style with the story list as a bookshelf, background art for each story type and shared character figures, a third story type (fantasy) and simple animation (spec 7.6, 8.5, 10, 12).
+
+v0.4 (phase 9, planned) acts on the alpha testers' feedback (decision 156): going back inside a chapter and to a finished chapter (spec 5.8), a recommended suggestion (spec 5.1, 6.3), Approve all in the review (spec 5.4), the price next to the tokens (spec 6.6), Randomize in parts for the setting and for characters (spec 7.1, 8), a recommended model and notifications (spec 9), an open story that stays open behind Settings and About (spec 12.1), and a new story from an existing one (spec 15).
 
 Out of scope for v0.1: Android build and phone layout, Steam integration, more story types, sharing or exporting stories. What comes after v0.1, up to v1 (the first production release), is the roadmap in [progress.md](progress.md#roadmap).
 
@@ -57,12 +59,15 @@ app-data/
           chapter.md           final chapter text, read-only
           summary.md           summary of this chapter, with the next chapter's openings
           review.json          proposed character changes and the user's answers
+          blocks.json          the chapter's blocks as they were in the draft (spec 5.8)
+          before/              setting, characters, summary and scenes as End Chapter found them (spec 5.8)
           snapshot/            copy of setting.md and characters at chapter end
           picture.webp         Lite picture; or pictures/ with pictures.json in Rich (spec 14.3)
         002/ ...
       draft/
         draft.json             the chapter in progress
         pictures/             Rich pictures of the chapter in progress (spec 14.3)
+      reopen.json              only while a chapter is being reopened (spec 5.8)
       ai-log/                  development builds only: one file per AI call
 ```
 
@@ -72,6 +77,8 @@ app-data/
 | `chapter.md` | Markdown | Written once at End Chapter, then never changed |
 | Chapter `summary.md` | YAML header with the chapter title, the next chapter's openings and the tokens the chapter used (spec 6.6); markdown body of about 150 words | Written once by the AI at End Chapter; the user can edit the title |
 | Chapter `review.json` | JSON: the AI's proposed character changes and the user's answer to each | End Chapter review |
+| Chapter `blocks.json` | JSON: the draft's blocks with their directions, each with its chosen version only, and the draft's tokens | Written once when the chapter is finished (spec 5.4 step 4); read only to reopen the chapter (spec 5.8) |
+| Chapter `before/` | Copies of `setting.md`, `characters/`, the story's `summary.md` and `scenes.md` | Written once at End Chapter step 1, before the AI call; read only to reopen the chapter (spec 5.8) |
 | Story `summary.md` | Markdown, capped length | Rewritten by the AI at End Chapter |
 | `notes.md` | Markdown list | User only |
 | `draft.json` | JSON: blocks, user directions, regenerate variants, tokens used so far (spec 6.6) | Autosaved after every block |
@@ -99,10 +106,11 @@ A story type is a config file, not code. It defines:
 - **Curated sets** (decision 72): several ready-made worlds of the type, each in English, 简体中文 and 繁體中文, in `src/storyTypes/sets/<type>.json`. A set fills every setting field that differs by genre (the tone and the world background for all; the rank ladder, cruelty, mortality, sects, difficulties and power growth for cultivation; era and place, supportiveness, trope, pace, rivals and ending for romance; races, adventurer ranks, magic system, how common magic is, factions, danger, mortality, difficulties and power growth for fantasy), and has a main character and a name pool that fit its era and place.
 - **Art** (spec 12.3): a background image, named after the type. The character figures are shared by all types.
 - **Prompt fragments:** the genre's writing instructions.
+- **Randomize parts** (decisions 166, 170): `randomize` in the type file lists which setting fields belong to the World part and which to the Mood and difficulty part (spec 8), which character fields "Randomize character" rolls and which "Write the rest to match" writes, and the age range a rolled character gets (spec 7.1). The shared fields' parts are in `common.json`. A config test checks every listed key exists and no setting field is in both parts.
 - **Main character rule:** what the main character must have.
 - **Suggestions** (decision 125): whether the AI offers suggested actions under each block and openings for the next chapter. On for every type but General.
 
-**The General type (通用, phase 7b, decisions 125–128).** For stories in any genre the other types do not cover (sci-fi, mystery, horror, slice of life and more). It has the fewest fields and relies on what the user writes: the world is a few text boxes (spec 8.6), characters have the common fields plus one notes box (spec 7.7), and the AI offers no suggestions, so every block starts from the user's own direction (spec 5.1). It has no curated sets, no Randomize, no name pool and no example main character: its setting and main character start empty, apart from the shared defaults (narration detail, point of view, lengths, rating, main character death), and its required boxes must be filled before the story can start.
+**The General type (通用, phase 7b, decisions 125–128).** For stories in any genre the other types do not cover (sci-fi, mystery, horror, slice of life and more). It has the fewest fields and relies on what the user writes: the world is a few text boxes (spec 8.6), characters have the common fields plus one notes box (spec 7.7), and the AI offers no suggestions, so every block starts from the user's own direction (spec 5.1). It has no curated sets, no Randomize world, no name pool and no example main character (the dice that need no set still work, spec 7.1 and 8): its setting and main character start empty, apart from the shared defaults (narration detail, point of view, lengths, rating, main character death), and its required boxes must be filled before the story can start.
 
 Rules:
 
@@ -131,8 +139,16 @@ Give a direction -> AI writes a block -> user chooses:
 1. The page opens on the chapter in progress, or on a "Start chapter N" screen if there is none.
 2. The user gives a direction. For the first block of any chapter this is optional (decision 65), except in a story type without suggestions (General), where every block needs one and the Write button stays off until the box has text (decision 126). From chapter 2 on, the Start chapter screen also offers two or three chapter openings from the previous chapter's End Chapter call (spec 5.4); picking one writes the first block at once.
 3. The AI writes one block of about 300–500 words, streamed onto the page. A Stop button cancels it; the unfinished block is discarded and the draft is unchanged.
-4. Under the block (in a type with suggestions, spec 4), the AI offers two or three suggested next actions, each with a short note on what it might do to the story (spec 6.3), such as "raises the stakes with a rival". The user picks one (which writes the next block at once, with the action alone as the direction) or types their own. Blocks written before notes existed show their actions without notes.
+4. Under the block (in a type with suggestions, spec 4), the AI offers two or three suggested next actions, each with a short note on what it might do to the story (spec 6.3), such as "raises the stakes with a rival". The user picks one (which writes the next block at once, with the action alone as the direction) or types their own. Blocks written before notes existed show their actions without notes. One of the actions can carry a "Recommended" label: the one the AI judges best for the story's pacing and arc at this point (spec 6.3, decision 164). The label is advice only; every action works the same way. The chapter openings on the Start chapter screen can carry one too (spec 5.4).
 5. Steps 3 and 4 repeat until the user clicks End Chapter or the chapter reaches its hard limit.
+
+**The direction comes first (decision 171).** The user's direction outranks the story's defaults. The writing instructions say so in every story type:
+
+- When the direction asks for something, the block writes it, even when it goes against the tone, the way the relationship has gone so far, or how a character usually behaves. A character may act against their character file when the direction says so, and later blocks carry the change on instead of quietly undoing it.
+- Only the content rating (how graphic a scene may be), the main character death setting, the rules of the world (ranks, magic, the world rules of General) and the hard length limit stay above the direction.
+- The tone is sent as the story's usual tone, not a limit: scenes may go darker or lighter when the direction or the story calls for it.
+- The two or three suggested actions point different ways: at least one raises conflict, goes against what the main character wants, or lets something go wrong, so the choices offered do not all keep the story pleasant.
+- In romance, relationships can get worse as well as better: arguments, coldness, jealousy, betrayal and falling affection are part of the genre.
 
 The draft is autosaved after every block, and only when a block has arrived in full. A block the provider cut off is an error, not a short block: a stream that closes before it says it is finished, or an answer stopped at the provider's output limit (decision 74).
 
@@ -151,6 +167,8 @@ The draft is autosaved after every block, and only when a block has arrived in f
 - Earlier versions of that block are kept in the draft so the user can switch back.
 - Once the user gives the next direction, the chosen version is fixed and the other versions are dropped.
 - Block text cannot be edited by hand.
+- To change an earlier block, the user rewinds the chapter to it (spec 5.8); it is then the latest block and can be regenerated.
+- Regenerating leaves the direction box as it is: what is typed there, or put back by a rewind, is for the next block (decision 172).
 
 ### 5.3 Chapter length
 
@@ -169,10 +187,10 @@ All numbers are starting values to tune after reading real output.
 
 ### 5.4 End Chapter
 
-1. The blocks are joined and saved as `chapter.md`. From here the chapter is read-only.
-2. One AI call returns: a chapter title, the chapter summary, the updated "story so far" summary, the updated used scenes list (spec 6.4), two or three openings for the next chapter (spec 5.1; left out for a type without suggestions), and proposed character changes.
+1. The blocks are joined and saved as `chapter.md`. From here the chapter is read-only. The setting, the character files, the "story so far" summary and the used scenes list are copied into the chapter's `before/` folder as they are at this moment, so the chapter can be reopened later (spec 5.8).
+2. One AI call returns: a chapter title, the chapter summary, the updated "story so far" summary, the updated used scenes list (spec 6.4), two or three openings for the next chapter (spec 5.1; left out for a type without suggestions) with the number of the recommended one (`recommended_opening`, decision 164), and proposed character changes.
 3. The user can edit the title, then reviews the proposed character changes and approves or rejects each one.
-4. The setting and character files are copied into the chapter's snapshot folder, and the draft is cleared.
+4. The setting and character files are copied into the chapter's snapshot folder, the draft's blocks are saved as the chapter's `blocks.json` (spec 5.8), and the draft is cleared.
 
 If the AI call in step 2 fails, the chapter text is already saved. The app shows a retry button, and a new chapter cannot start until the summary exists.
 
@@ -183,6 +201,7 @@ If the AI call in step 2 fails, the chapter text is already saved. The app shows
 - The chapter count and an accepted ending in `story.json` are repaired from the chapter files if saving them fails: when the story is opened again, and before the draft is cleared in step 4 (decision 75).
 - Approving a proposal writes it to the character file at once; the old value shown is read from the file, not from the AI. A proposal that already has an answer cannot be applied again, and a new character whose name now exists is refused. A proposal for an unknown character or field, or with a value the field does not allow, is dropped.
 - A proposed new character can be accepted as it is (if it passes the character form's checks), edited first, or rejected.
+- **Approve all (decision 158).** When two or more proposals have no answer yet, an "Approve all" button above the list approves each of them in turn, as if the user had clicked each Approve. A proposed new character that does not pass the character form's checks is left without an answer, with a line saying which ones still need the user. There is no "Reject all".
 - The review is finished when every proposal has an answer.
 
 ### 5.5 Ending a story
@@ -234,6 +253,37 @@ The Setting page's "Story length" tells the AI how the whole story is paced. It 
 - In the last two planned chapters of a Short or Long story, the AI is told to steer toward the finale. Once the planned chapters are written, the "End story" button is highlighted; the user can still go on.
 - Like the rest of the setting, it can be changed between chapters.
 
+### 5.8 Going back
+
+Phase 9 (decisions 162, 163). Three ways to undo story text, from small to large. Each asks for confirmation first and says what will be lost, because none can be undone. None is offered while a block or the End Chapter call is running.
+
+**Rewind to a block.** Every block of the chapter in progress except the latest has a "Rewind to here" button.
+
+- The blocks after it are dropped from the draft, with their versions and their Rich pictures. The block becomes the latest one, so it can be regenerated and its suggested actions work again.
+- The direction of the first dropped block is put into the direction box, so the user can change a word and send it again. If the box already holds text the user typed, that text is kept instead.
+- The button sits under the block, small and gray; the confirmation says how many blocks will be deleted.
+- An ending marked for a death in a dropped block is forgotten with it.
+- The tokens of the dropped blocks stay in the chapter's total: they were spent (spec 6.6).
+- Not offered in the epilogue, which is one block.
+
+**Restart the chapter.** A "Restart chapter" button in the action bar, next to End Chapter and outlined in the muted red kept for actions that delete (spec 12.2), drops every block of the chapter in progress and returns to the Start chapter screen, with the chapter's openings again from chapter 2 on.
+
+- With no blocks left, the setting unlocks (spec 8.1). Restarting chapter 1 makes the story "not started" again, so the language and the World Randomize are offered again (spec 8).
+- The chapter's token total is kept in the draft, as for a rewind.
+
+**Reopen a finished chapter.** The chapter reader has a "Reopen chapter" button, at the end of the chapter, on every chapter that has its `blocks.json` and `before/` folder (spec 3). The `before/` folder counts only with its `before.json`, which is written last, so a copy that stopped half-way is never restored from. A chapter still in its review is not finished and has no button.
+
+- What it does, for chapter N:
+  1. The setting, the characters, the "story so far" summary and the used scenes list are put back from chapter N's `before/` folder. Characters that were added after that moment are removed.
+  2. Chapter N and every chapter after it are deleted, with their summaries, reviews, snapshots and pictures. A chapter in progress is dropped too.
+  3. The draft becomes chapter N's blocks from its `blocks.json`, with their Rich pictures, and the story's chapter count goes back to N − 1.
+- The user is then in chapter N as it was just before End Chapter, and can write on, regenerate the latest block, rewind to a turning point, or restart the chapter.
+- The confirmation names what is lost: how many chapters are deleted, and that changes made to characters and the setting since that chapter (approved in a review or typed by hand) are undone. Pinned notes are never changed.
+- A completed story can be reopened the same way. Reopening the epilogue deletes it and returns to the epilogue step; reopening an earlier chapter also clears the ending, and the story is in progress again. If chapter N ended with an accepted death, the death pause shows again (spec 5.5).
+- A chapter ended before phase 9 has no `blocks.json` or `before/` folder. Its reader shows no button, and a line says the chapter was finished before going back was possible. Reopening a later chapter still works.
+- **If a step fails part-way,** opening the story again finishes it. The app keeps a small `reopen.json` in the story folder from the confirmation until the last step. It names the chapter, and once the story's files and the draft are back it is marked `restored`. Without the mark, nothing has been deleted yet, so everything is restored again from the start. With it, only the old chapter folders are left to delete, and nothing is restored a second time from a folder that may be half deleted. A `reopen.json` that cannot be read, or that names a chapter without its saved copies, is removed and the story is left as it is.
+- After a reopen every tab of the story loads again from its files, so the Characters and Setting tabs show what was put back. Unsaved changes on the Setting page are lost, and the confirmation says so.
+
 ## 6. Context and token budget
 
 Every request sends a fixed set of capped parts, never the full history.
@@ -282,7 +332,7 @@ The AI is asked to answer every block in this shape:
 
 === NEXT ===
 <suggested action> | <what it might do to the story>
-<suggested action> | <what it might do to the story>
+BEST: <the recommended action> | <what it might do to the story>
 <suggested action, optional> | <what it might do to the story>
 MAIN CHARACTER DIED: no
 MOOD: none
@@ -291,6 +341,7 @@ PICTURE: <the scene, in English; Rich only, spec 14.2>
 
 - The marker, the flag line and the mood line are always in English; the story text, the actions and their notes are in the novel's language.
 - Each action line is the action, a `|` (or the full-width `｜`), then a note of a few words on what it might lead to (decision 86). The note is shown under the action and is never sent back as the direction. A line without the bar is an action with no note.
+- **Recommended action (decisions 164, 168).** The AI is asked to start exactly one action line with `BEST: `: the action that best serves the story's pacing and arc now (spec 5.7), and to vary which line it is. The word is kept in English, like the flag line; a Chinese answer that translates it (`推荐：`, `推薦：`) is read too. The mark is removed from the action; the version saves the place of the marked action as `recommended`. A model asked to vary the place still writes its pick first, so when the marked action is the first one the app moves it to a place worked out from the block's text (first, second or third; the same block always gives the same order), keeping the other actions in their order; a place the AI chose itself is kept (decision 173). With no mark, or in a block written before this rule, no action is labelled; with more than one, the first counts. The mark is never shown and never sent back as part of the direction. A `*` in front of a line is not the mark: models put one in front of every line as a list marker.
 - The marker is found even when it ends a story line with no line break before it, as some providers write it (decision 90). Blocks and chapters saved before this rule are split when they are read; the files are not rewritten.
 - While streaming, only the text before the marker is shown, and the end of a line that may still become the marker is held back.
 - Without the marker, the whole answer is the story text, with no suggested actions. A line that is only the flag (`MAIN CHARACTER DIED: …`) is still read and never shown, also in blocks and chapters saved before this rule. An empty answer is an error.
@@ -327,6 +378,16 @@ The tokens each AI call used are shown, so the user can see what the story costs
 - Each block version keeps its own tokens; the writing page shows them under each block. The draft adds up every successful block call of the chapter, regenerated versions included, and the action bar shows that total. A call that failed or was stopped is not counted, since the provider's report never arrived.
 - At End Chapter, the chapter's total (its blocks plus the End Chapter call) is saved in the chapter's `summary.md` and shown in the review and the chapter reader. The epilogue saves its own blocks' total when it is accepted.
 
+**Price (decision 160).** When the price of the model is known, every place that shows tokens also shows what they cost: under each block, in the action bar, in the review and in the chapter reader.
+
+- The price is two numbers in Settings: US dollars per 1 million input tokens and per 1 million output tokens (spec 9). The cost is input tokens × the input price plus output tokens × the output price.
+- It is shown as "≈ $0.012", always with "≈": providers discount cached input and round in their own way, so the bill can be lower. Under one dollar it shows three decimals, since a block costs a fraction of a cent; from one dollar, two. The amount is rounded up, so the cost shown is never under the sum.
+- It follows the tokens on the same line: "1,200 in · 300 out tokens · ≈ $0.006".
+- A price of 0 is a price: a local model costs nothing, and shows "≈ $0.000".
+- With either price empty, no cost is shown anywhere, only tokens as before.
+- The cost is worked out when it is shown, from the saved tokens and the prices now in Settings. Nothing about price is saved in a story's files, so changing the model or the prices changes the cost shown for earlier chapters too; Settings says so next to the fields.
+- Pictures are not included; their price is shown in the Images group (spec 14.1).
+
 ## 7. Character page
 
 Every character is one markdown file: common fields, the story type's extra fields, and a free-text background.
@@ -336,6 +397,13 @@ Every character is one markdown file: common fields, the story type's extra fiel
 - A story has exactly one main character, created before the first chapter. It cannot be deleted.
 - The main character form starts filled in with the main character of the story's curated set (spec 8), in the novel's language, so it can be saved without typing. Other new characters start empty.
 - **Randomize (decision 85).** On every character form, a "Random name" button next to the name fills in a name from the set's name pool: one that fits the chosen gender (any, when none is chosen), that no character of the story has, and that differs from the name in the field. The main character form also has "Use the setting's main character", which fills the whole form with the set's main character.
+- **Randomize a character (decision 167).** The app rolls the parts that can be picked from a list, so every roll is different; the AI is only asked to write around them.
+  - **Random traits:** a dice button next to Personality traits fills it with three traits from the trait pool, never the same three as before and never two that contradict each other, such as Brave and Timid (the pairs are listed in `src/lib/randomize.ts`, decision 172). The pool is one list of about 40 traits shared by all story types, in the three novel languages (`src/storyTypes/traits.json`); the traits are written to the field in the novel's language.
+  - **Randomize character:** one button at the top of the form rolls gender (Male or Female), a name that fits it (as Random name does), an age inside the story type's range, moral alignment, charisma, three traits, and every extra field of the type that is a plain choice (spiritual root; race from the setting's races, class without Other, magic affinity; body build, hair length, love language, attachment style). It leaves every other field as it is: text fields, lists, ranks, sexual orientation, the relationship fields and the status. In romance the age is never under 18.
+  - **Write the rest to match:** a button that makes one AI call and fills the text fields so they fit the world and the rolled values: goals and fears, speech style, appearance, the background, and the type's own text fields (special ability; occupation, hair colour and other appearance notes; faction; abilities and notes). The call is sent the setting file, the form's other values as fixed facts, and the texts now in the form as "write something different from this". It needs an API key, has a Stop button, shows the tokens it used (and the price, spec 6.6), and reports errors as any AI call does (spec 9).
+  - All three change only the form. Nothing is saved until the user saves the character, and leaving without saving keeps the character as it was. Leaving the form while "Write the rest to match" runs stops the call.
+  - Where they sit: Random traits under Personality traits, next to Random name under the name; Randomize character at the top of the form, next to "Use the setting's main character"; "Write the rest to match" in a panel of its own above the fields, saying it sends one request to the AI provider.
+  - They work in every story type, General included; in General the name is not rolled, since it has no name pool (spec 4).
 - The user can edit any character at any time. Edits apply from the next block.
 - The AI never edits a character file directly. It proposes changes at End Chapter and the user approves each one.
 - Characters that have appeared in a chapter are not deleted. They are marked dead or inactive instead.
@@ -423,7 +491,20 @@ Each story has exactly one setting file. A new story's Setting page starts with 
 
 - Creating a story picks one of its type's curated sets at random and saves its id in `story.json` (`setId`). Until the setting is first saved, the Setting page shows that set, so reopening the story shows the same world. Two new stories of the same type can start with different sets.
 - A set's text (world background, names, sects, rank ladder, the main character) comes in the novel's language: English, 简体中文 or 繁體中文; any other language gets the English text. Changing the novel's language on the Setting page swaps in the set's text in the new language for every field still holding the set's text; fields the user changed stay as they are.
-- A **Randomize** button on the Setting page fills the form with another set of the same type, never the one shown: every field the set covers and the world background. Fields a set does not cover (narration detail, point of view, chapter length, story length, content rating, main character death, the language) keep their values. Like any edit, it is saved only with Save setting, which also saves the new `setId`. It is a setup tool: once the story has started (below), it is not offered (decision 89).
+- **Randomize in parts (decision 166, replaces the single Randomize button of decision 85).** The Setting page has two dice buttons, so a user who likes the world but not its mood can change one without the other. Like any edit, a roll is saved only with Save setting.
+  - **Randomize world** fills the World part from another set of the same type, never the one shown: the world background and the fields that describe the world. Save setting also saves the new `setId`, so the name pool and "Use the setting's main character" follow the new world. It is a setup tool: once the story has started (below), it is not offered (decision 89).
+  - **Randomize mood** rolls the Mood and difficulty part in the app, with no set involved: one or two tones, and a value for each of the part's other fields from that field's own options. The result always differs from what is shown. It is offered whenever the setting is not locked (spec 8.1), also between chapters.
+  - Which field is in which part:
+
+    | Type | World | Mood and difficulty |
+    | --- | --- | --- |
+    | All | World background | Tone |
+    | Cultivation | Rank ladder, sects and factions, difficulties | World cruelty, character mortality, speed of power growth |
+    | Romance | Era and place (and its details), trope | World supportiveness, relationship pace, rivals, ending tendency |
+    | Fantasy | Races, adventurer ranks, magic system, how common magic is, factions, difficulties | World danger, character mortality, speed of power growth |
+    | General | None: no Randomize world | Tone only |
+
+  - Fields in neither part (narration detail, point of view, chapter length, story length, content rating, main character death, the language) are never rolled.
 - The name pool and the main character on the character forms come from the story's `setId`. A story from before phase 6, which has none, uses the type's first set.
 
 **Novel languages (decision 71).** The language of the novel is one of English, 简体中文 (Simplified Chinese) and 繁體中文 (Traditional Chinese). A new story's language starts as the UI language (spec 11); the user can pick another. A story created earlier in another language (Japanese, Korean, Malay or a typed one) keeps it: the Setting page shows it, and the story still opens and writes blocks.
@@ -521,7 +602,8 @@ The tone (spec 8.2) is optional here and starts empty; the genre and style says 
 | --- | --- | --- |
 | AI | API key | Stored in the OS credential store; shown masked |
 | AI | Base URL | Defaults to OpenAI's |
-| AI | Model | Text field; testing the connection lists the available models |
+| AI | Model | Text field; testing the connection lists the available models. For a known provider a "Use recommended" button fills in the recommended model (below) |
+| AI | Price | Two optional numbers: US dollars per 1 million input tokens and per 1 million output tokens, used to show what a story costs (spec 6.6). Saved as `priceInput` and `priceOutput` in `app-settings.json` |
 | AI | Test connection | One small request; reports success or the error in plain words |
 | AI | Context budget | Lean / Balanced / Rich |
 | Appearance | Language | The UI language: English, 简体中文 or 繁體中文 (spec 11) |
@@ -532,12 +614,31 @@ The tone (spec 8.2) is optional here and starts empty; the genre and style says 
 | Sound | Volume | 0–100%, default 50%. Saved as `musicVolume` in `app-settings.json` |
 | Images | Level | None (default) / Lite / Rich, with the cost shown first (spec 14.1). Saved as `images` in `app-settings.json` |
 | Images | Image provider | Base URL, key (OS credential store), model, Quality (Low / Medium), a "Same as the text AI" switch and Test connection (spec 14.1) |
+| App | Notifications | Off (default) / on: a system notification when the story is waiting for the user (below). Saved as `notifications` in `app-settings.json` |
 | App | Open data folder | Opens the data folder in the file explorer |
+
+**Recommended model and prices (decisions 159, 160).** `src/models.config.ts` lists, for each provider of the setup guide (OpenAI, DeepSeek, OpenRouter), one recommended model and the prices of the models the author has checked. The values are checked against each provider's price page when the app is built, like the picture prices (spec 14.1).
+
+- When the base URL is one of these providers, a "Use recommended: <model>" button sits next to the Model field, and the setup guide's last step names the same model. Any other base URL shows no button. If Test connection has listed the models and the recommended one is not among them, the button is off and says so.
+- The recommended model is the one that writes good prose at a low price for that provider, not the most capable one.
+- When the model or the base URL changes and the user has not typed prices of their own, the two price fields follow: the table's price for that model, or empty when it is not known, with the hint "Price not known: copy it from your provider's price page to see what a story costs".
+- Test connection also reads prices from the provider's model list when it carries them (OpenRouter's does, as `pricing.prompt` and `pricing.completion` in dollars per token), and fills in the price of the model in use. A listed price counts before the table's.
+- A price the user typed is never replaced (`priceTyped` in `app-settings.json`). Emptying both fields hands them back to the app, which fills in the known price again.
+- A comma is read as the decimal point ("0,5" is 0.5) and the field then shows the price as saved. Text that is not a number of 0 or more is not saved as a price; while it is in a field, the line under the fields says "That is not a price" and what to type, in place of the "Price not known" hint (decision 172).
+
+**Notifications (decision 161).** With the setting on, the app sends one system notification each time the story starts waiting for the user while the app's window is not in front:
+
+- a block has finished, or the main character died in it;
+- the End Chapter review, or the epilogue, is ready;
+- any of these calls failed.
+
+The text says which story and what is waiting ("Chapter 3 is ready to review"), in the UI language, with no story text in it. Clicking it brings the app's window to the front where the system passes the click on to the app (the browser preview does; on Windows and Linux it depends on the system's notification centre). Nothing is sent while the window is in front, and nothing for pictures. Turning the setting on asks the system for permission; if it is refused, the switch goes back to off with a line saying how to allow it in the system's settings. The browser preview uses the browser's own notifications in the same way.
 
 - On first launch the app opens this page with a short guide to getting an API key.
 - Opening this page shows a setup guide in a dialog: pick a provider, create a key on its site, paste it, set the base URL, test the connection, pick a model. Each listed provider (OpenAI, DeepSeek, OpenRouter) has a link to its key page and a button that fills in its base URL. The guide opens by itself only on first launch (no key and no stories); after that a "Setup guide" button in the AI group opens it at any time.
 - API errors are shown in plain words with the next step: wrong key, no credit, rate limit, no connection, wrong model name. No credit (a 402, or a 429 whose code says the quota is used up) says to add credit with the provider; any other 429 says to wait a minute and try again. When the provider sends its own error message, it is shown after ours. A failed block never loses the draft.
 - If the system's password store cannot be reached (on Linux, no keyring such as GNOME Keyring or KWallet is installed or unlocked), saving the key says so in plain words and what to install or unlock. The app still opens, and stories can be read and set up; only writing needs the key (decision 93).
+- **Leaving a story** means going back to the bookshelf, opening another story or closing the app. Opening Settings or About is not leaving: the story stays open behind them (spec 12.1, decision 157), with its unsaved edits, and a block or End Chapter call that is running carries on.
 - Leaving a story with unsaved Setting edits asks first whether to discard them.
 - Leaving a story while a block is being written asks first; leaving stops and discards the block, and the chapter stays as it was. The End Chapter call runs behind its progress dialog (spec 5.4), whose Stop does what leaving does: the call stops, the chapter stays saved, and its summary can be tried again. If the story is left another way while the call runs, the app asks first in the same way. Only one End Chapter call per story runs at a time. A direction or regenerate hint that was typed but not sent is kept when the user leaves the story and comes back, until the app closes.
 
@@ -572,6 +673,7 @@ Phase 7 (decisions 95–123). The app should look like a place to read and write
 ### 12.1 Layout and navigation
 
 - **Top navigation bar (decision 100).** It replaces the left rail: the app name, then Stories, Settings and About (spec 10). The dot that shows a missing API key stays on Settings. The version number moves to the About page.
+- **An open story stays open (decision 157).** Opening Settings or About from inside a story hides the story's pages without closing them. Stories then returns to the story exactly as it was: the same tab, scroll position, chapter being read, typed text and unsaved edits. A block that was being written has carried on in the meantime. Clicking Stories while the story is showing goes to the bookshelf and closes it, as the story's own back button does. Settings changed in between (font size, theme, language, music, the model) apply to the story when it shows again. Music still pauses while Settings or About is open (spec 13.3).
 - **Story workspace.** Under the top bar, the story's title, a way back to the bookshelf, and the Novel, Characters and Setting tabs, as before.
 - **Chapter side list.** The Novel page lists the chapters vertically on the left: number and title for each ended chapter, the chapter in progress last and marked as current. Clicking an ended chapter opens it in the reader (spec 5.6); clicking the current one returns to writing. The list scrolls on its own, apart from the page, and opens scrolled to the current chapter, so a long continuous story stays usable (decision 108). Below 1100 pixels of window width the list folds into a "Chapters" button that opens it as a panel over the page and closes it after a pick.
 
@@ -580,7 +682,7 @@ Phase 7 (decisions 95–123). The app should look like a place to read and write
 - **Colours (decision 95).** Black, white and grays only, in both themes. The main button on a page is solid black in the light theme and solid near-white in the dark one; other buttons are outlined. The one colour is a muted red, kept for errors and for actions that end or delete something (End story, Delete story). End Chapter is told apart by its icon and solid style instead of a colour (this replaces the colours of decision 64).
 - **Fonts.** Literata, a serif made for reading on screen, for all Latin text, bundled with the app (two weights, regular and medium). Chinese text uses the system's fonts: a serif Chinese font when one is installed (Noto Serif CJK, Source Han Serif), otherwise the system default (Microsoft YaHei or JhengHei on Windows). Bundling Chinese fonts would add tens of megabytes.
 - **Icons.** Phosphor icons (MIT). Every main action has an icon and a text label. An icon-only button has a tooltip and an accessible name, and a new user must be able to tell the main buttons apart by their icon alone (write, regenerate, end chapter, end story, read, randomize, settings, delete).
-- **Bookshelf (decision 96).** The story list shows each story as a book standing on a shelf. The spine carries the title and the story type's emblem (yin-yang for cultivation, a heart for romance, a sword for fantasy, a quill for general), and each type has its own shade of gray, so types are told apart without colour. A completed story has a ribbon on its spine. The last place on the shelf is an empty book outline, "New story"; while the shelf has books there is no other New story button (decision 123). Hovering or focusing a book shows its type, language and chapter count; Delete is in the book's menu, not on the spine.
+- **Bookshelf (decision 96).** The story list shows each story as a book standing on a shelf. The spine carries the title and the story type's emblem (yin-yang for cultivation, a heart for romance, a sword for fantasy, a quill for general), and each type has its own shade of gray, so types are told apart without colour. A completed story has a ribbon on its spine. The last place on the shelf is an empty book outline, "New story"; while the shelf has books there is no other New story button (decision 123). Hovering or focusing a book shows its type, language and chapter count; Delete is in the book's menu, not on the spine, with "New story from this one" (spec 15).
 - **Shelf rows and order (decision 109).** Books fill a shelf row and wrap onto more rows below, which scroll; at 900 × 600 a row holds about 8 books. The most recently opened story comes first (a new story counts as opened when created).
 - **Spine titles (decision 109).** A title in Chinese is written vertically, top to bottom, as on a printed Chinese book. Any other title is rotated 90° to read bottom to top. A title too long for the spine ends with "…" (a vertical Chinese title with "︙" after 7 characters, decision 121), and the full title shows on hover and focus.
 
@@ -666,7 +768,7 @@ Phase 8 (decisions 130–137). Music is for the story's emotional peaks only. Mo
 
 ### 13.3 Pause, resume and off (decision 132)
 
-- **Leaving the story in any way pauses the music**: going back to the bookshelf, opening Settings or About, minimising or hiding the window, or closing the app.
+- **Leaving the story's pages in any way pauses the music**: going back to the bookshelf, opening Settings or About, minimising or hiding the window, or closing the app.
 - **Coming back** to the same story's pages while the app is still open resumes a paused track with a fade-in of about 3 seconds, from where it stopped. A track that had ended stays silent. Closing the app forgets the paused track.
 - **Music off** stops any music at once (a 0.2-second fade so it does not click). Turning it back on starts nothing; the next peak block plays as usual.
 - **Volume** changes apply at once to a playing or paused track.
@@ -716,3 +818,14 @@ Phase 8 (decisions 68, 140–148). Pictures of the story as it is written. Off b
 - In its place it says why in plain words, with a Try again button: refused by the provider's safety rules (suggests leaving it or retrying), wrong key, no credit, rate limit, no connection, wrong model name. The wording is the same as for text errors (spec 9), with the provider's own message after ours.
 - On Rich, a block with no `PICTURE:` line (or one written while pictures were off) gets no picture and no error; its place shows a "Make picture" button that uses the block text, cut to its last 600 characters, as the scene. A Lite chapter with no scene uses its summary.
 - Development builds log every picture request in `ai-log/` like a block request: the time, outcome, model, size, quality and the prompt as sent. The picture itself and the key are never written to the log.
+
+## 15. New story from an existing one
+
+Phase 9 (decision 165). For a user who wants the same world and people in a different story.
+
+- **Where.** "New story from this one" in a book's menu on the bookshelf (spec 12.2). It opens a dialog with a title for the new story and the list of the old story's characters, each with a tick box.
+- **Characters.** The main character is always copied. The others start ticked, except dead ones, which start unticked; the user ticks the ones to take along.
+- **What is copied:** the story type, the novel's language, the curated set (`setId`), `setting.md`, the pinned notes, and the chosen character files as they are now, with the ranks, items, relationships and conditions they have reached.
+- **What is not copied:** chapters, the draft, the "story so far" summary, the used scenes list and pictures. The new story has no chapters and has not started, so its setting, its language and its characters can all be changed before chapter 1 (spec 8).
+- The old story is never changed. The new one opens on its Setting page, as a newly created story does.
+- Characters cannot be copied "as they were at the start" of the old story: the app keeps no copy from before chapter 1.

@@ -249,11 +249,41 @@ export async function keepChapterPictures(storyId: string, draft: Draft): Promis
     const from = blockPicturePath(storyId, version);
     if (!(await store.exists(from))) continue;
     const file = `pictures/${String(i + 1).padStart(3, "0")}.${PICTURE_FORMAT}`;
-    await store.writeBytes(`${chapterDir(storyId, draft.chapter)}/${file}`, await store.readBytes(from));
+    await store.writeBytes(chapterBlockPicture(storyId, draft.chapter, i), await store.readBytes(from));
     blocks.push({ file, afterParagraph: paragraphs });
   }
   if (blocks.length) await writeJson(picturesJsonPath(storyId, draft.chapter), { blocks });
   await store.remove(draftPicturesDir(storyId));
+}
+
+const chapterBlockPicture = (storyId: string, n: number, block: number) =>
+  `${chapterDir(storyId, n)}/pictures/${String(block + 1).padStart(3, "0")}.${PICTURE_FORMAT}`;
+
+/** Deletes the pictures of blocks dropped by a rewind, every version's (spec 5.8). */
+export async function removeBlockPictures(storyId: string, blocks: Draft["blocks"]): Promise<void> {
+  for (const block of blocks) {
+    for (const version of block.versions) {
+      const path = blockPicturePath(storyId, version);
+      await store.remove(path);
+      forgetUrl(path);
+      // A picture that was drawing or had failed has no place to show any more.
+      if (states.has(path)) setState(path, undefined);
+    }
+  }
+}
+
+/**
+ * The reverse of keepChapterPictures, for a reopened chapter (spec 5.8): each
+ * block's kept picture goes back under the draft, named after its version.
+ */
+export async function restoreBlockPictures(storyId: string, n: number, draft: Draft): Promise<void> {
+  for (const [i, block] of draft.blocks.entries()) {
+    const from = chapterBlockPicture(storyId, n, i);
+    if (!(await store.exists(from))) continue;
+    const to = blockPicturePath(storyId, chosenVersion(block));
+    await store.writeBytes(to, await store.readBytes(from));
+    forgetUrl(to);
+  }
 }
 
 export interface ChapterPictures {

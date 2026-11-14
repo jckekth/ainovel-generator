@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deleteApiKey, getApiKey, setApiKey } from "./secrets";
-import { applyAppearance, DEFAULT_SETTINGS, loadSettings, saveSettings } from "./settings";
+import { applyAppearance, DEFAULT_SETTINGS, loadSettings, onSettingsSaved, saveSettings } from "./settings";
 import { store } from "./storage";
 
 describe("global settings", () => {
@@ -31,6 +31,31 @@ describe("global settings", () => {
     expect((await loadSettings()).backgroundArt).toBe(true);
     await saveSettings({ ...DEFAULT_SETTINGS, backgroundArt: false });
     expect((await loadSettings()).backgroundArt).toBe(false);
+  });
+
+  it("keeps notifications off unless they were turned on (spec 9, decision 161)", async () => {
+    expect(DEFAULT_SETTINGS.notifications).toBe(false);
+    await store.writeText("app-settings.json", JSON.stringify({ notifications: "yes" }));
+    expect((await loadSettings()).notifications).toBe(false);
+    await saveSettings({ ...DEFAULT_SETTINGS, notifications: true });
+    expect((await loadSettings()).notifications).toBe(true);
+  });
+
+  it("has no prices until they are set, and drops prices that are not numbers of zero or more (spec 9, decision 160)", async () => {
+    expect(DEFAULT_SETTINGS).toMatchObject({ priceInput: null, priceOutput: null, priceTyped: false });
+    await store.writeText("app-settings.json", JSON.stringify({ priceInput: "0.1", priceOutput: -2, priceTyped: "yes" }));
+    expect(await loadSettings()).toMatchObject({ priceInput: null, priceOutput: null, priceTyped: false });
+    await saveSettings({ ...DEFAULT_SETTINGS, priceInput: 0.1, priceOutput: 0.5, priceTyped: true });
+    expect(await loadSettings()).toMatchObject({ priceInput: 0.1, priceOutput: 0.5, priceTyped: true });
+  });
+
+  it("tells listeners about every save until they stop listening (decision 157)", async () => {
+    const seen: string[] = [];
+    const stop = onSettingsSaved((s) => seen.push(s.images));
+    await saveSettings({ ...DEFAULT_SETTINGS, images: "rich" });
+    stop();
+    await saveSettings({ ...DEFAULT_SETTINGS, images: "lite" });
+    expect(seen).toEqual(["rich"]);
   });
 
   it("falls back to the defaults when the file is corrupt", async () => {

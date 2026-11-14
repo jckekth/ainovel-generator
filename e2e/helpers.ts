@@ -94,11 +94,16 @@ export async function readyStory(page: Page, key = "sk-test-valid", title = "Azu
   await openTab(page, "Novel");
 }
 
-/** Saves another key, then reopens the story on the Novel tab. */
+/**
+ * Saves another key, then goes back to the story on the Novel tab. A story that was open stays
+ * open behind Settings (decision 157), so Stories returns to it; otherwise it is opened from the shelf.
+ */
 export async function switchKey(page: Page, key: string, title = "Azure Peaks") {
   await saveKey(page, key);
   await page.getByRole("button", { name: "Stories" }).click();
-  await page.getByRole("button", { name: new RegExp(`^Open ${title}`) }).click();
+  const onShelf = page.getByRole("button", { name: new RegExp(`^Open ${title}`) });
+  await expect(onShelf.or(page.getByRole("heading", { level: 1, name: title }))).toBeVisible();
+  if (await onShelf.isVisible()) await onShelf.click();
   await openTab(page, "Novel");
 }
 

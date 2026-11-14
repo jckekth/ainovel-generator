@@ -3,9 +3,12 @@ import { ArrowClockwiseIcon, ImageIcon } from "@phosphor-icons/react";
 import { t } from "../i18n";
 import { errorText } from "../lib/errors";
 import { pictureState, pictureUrl, picturesChanged, subscribePictures } from "../lib/pictures";
-import { ImageLevel, loadSettings } from "../lib/settings";
+import { ImageLevel, loadSettings, onSettingsSaved } from "../lib/settings";
 
-/** The Pictures level from Settings (spec 14.1); "none" until it is read. Settings is its own page, so reading it once is enough. */
+/**
+ * The Pictures level from Settings (spec 14.1); "none" until it is read. It follows later
+ * saves too, since a story stays open while Settings is changed (decision 157).
+ */
 export function useImageLevel(): ImageLevel {
   const [level, setLevel] = useState<ImageLevel>("none");
   useEffect(() => {
@@ -13,8 +16,10 @@ export function useImageLevel(): ImageLevel {
     loadSettings()
       .then((s) => live && setLevel(s.images))
       .catch(() => undefined);
+    const stop = onSettingsSaved((s) => setLevel(s.images));
     return () => {
       live = false;
+      stop();
     };
   }, []);
   return level;

@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { FloppyDiskIcon, ShuffleIcon } from "@phosphor-icons/react";
+import { DiceFiveIcon, FloppyDiskIcon, ShuffleIcon } from "@phosphor-icons/react";
 import FieldForm, { focusFirstError } from "../components/FieldForm";
 import { t, tType } from "../i18n";
-import { applySet, getSet, randomSet, setValues, switchSetLanguage } from "../lib/curatedSets";
+import { getSet, setValues, switchSetLanguage } from "../lib/curatedSets";
+import { moodFields, randomizeMood, randomizeWorld } from "../lib/randomize";
 import { normalize, rankOptions, validate } from "../lib/fields";
 import { isSettingLocked, ladderOf, loadNotes, loadSetting, saveNotes, saveSetting, SettingDoc } from "../lib/setting";
 import { Story } from "../lib/stories";
@@ -34,7 +35,7 @@ export default function SettingTab({ story, draftVersion, writing, onSaved, onDi
   // The draft has no blocks until the first one arrives in full (decision 38), so a block
   // being written locks the setting too; otherwise a change could slip in mid-block.
   const locked = draftLocked || writing;
-  // Decision 89: from the first block on, the language is fixed and Randomize is gone.
+  // Decision 89: from the first block on, the language is fixed and Randomize world is gone.
   const started = story.chapterCount > 0 || locked;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -81,14 +82,22 @@ export default function SettingTab({ story, draftVersion, writing, onSaved, onDi
     }
   }
 
-  /** Another curated set of this type, never the one shown (spec 8, decision 85). */
-  function randomize() {
+  /** The world fields and the background from another curated set, never the one shown (spec 8, decision 166). */
+  function rollWorld() {
     if (!doc) return;
-    const next = randomSet(story.type, doc.setId);
+    const next = randomizeWorld(getStoryType(story.type), doc.values, doc.setId, language);
     if (!next) return;
     setErrors({});
-    edit({ ...applySet(doc.values, next, language), setId: next.id });
+    edit(next);
   }
+
+  /** The tone and difficulty fields, rolled from their own options; no set involved (decision 166). */
+  function rollMood() {
+    if (!doc) return;
+    setErrors({});
+    edit({ values: randomizeMood(getStoryType(story.type), doc.values) });
+  }
+  const hasMood = moodFields(getStoryType(story.type)).length > 0;
 
   async function save() {
     if (!doc) return;
@@ -128,12 +137,21 @@ export default function SettingTab({ story, draftVersion, writing, onSaved, onDi
         <section className="panel">
           <div className="panel-head">
             <h2>{t("setting.world")}</h2>
-            {set && !started && (
-              <button type="button" className="btn" onClick={randomize} title={t("setting.randomizeHint")}>
-                <ShuffleIcon className="btn-icon" aria-hidden />
-                {t("setting.randomize")}
-              </button>
-            )}
+            <div className="row wrap">
+              {set && !started && (
+                <button type="button" className="btn" onClick={rollWorld} title={t("setting.randomizeWorldHint")}>
+                  <ShuffleIcon className="btn-icon" aria-hidden />
+                  {t("setting.randomizeWorld")}
+                </button>
+              )}
+              {/* Fits any world, so it is offered between chapters too, whenever the setting can be edited. */}
+              {hasMood && (
+                <button type="button" className="btn" onClick={rollMood} title={t("setting.randomizeMoodHint")}>
+                  <DiceFiveIcon className="btn-icon" aria-hidden />
+                  {t("setting.randomizeMood")}
+                </button>
+              )}
+            </div>
           </div>
           <div className="field">
             <label htmlFor={backgroundId}>

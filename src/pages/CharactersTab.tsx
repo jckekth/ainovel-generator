@@ -1,5 +1,19 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { ArrowLeftIcon, PlusIcon, ShuffleIcon, TrashIcon, UserCheckIcon, UserIcon } from "@phosphor-icons/react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeftIcon,
+  DiceFiveIcon,
+  PlusIcon,
+  ShuffleIcon,
+  SparkleIcon,
+  StopIcon,
+  TrashIcon,
+  UserCheckIcon,
+  UserIcon,
+} from "@phosphor-icons/react";
+import { useTokenText } from "../components/useTokenText";
+import { AiError, AiStopped } from "../lib/ai";
+import { writeCharacterText } from "../lib/characterText";
+import { randomizeCharacter, randomTraits } from "../lib/randomize";
 import FieldForm, { focusFirstError } from "../components/FieldForm";
 import Modal from "../components/Modal";
 import { fieldLabel, optionLabel, t } from "../i18n";
@@ -191,6 +205,15 @@ export function CharacterForm({
   const [confirm, setConfirm] = useState<"discard" | "delete" | null>(null);
   const [nameNote, setNameNote] = useState<string | null>(null);
   const set = getSet(story.type, story.setId);
+  // The novel's language from the setting, for the name pool and the traits; story.json may lag behind a new language.
+  const language = String(setting.language || story.language);
+  /** "Write the rest to match" (spec 7.1, decision 167): the call running, and how the last one ended. */
+  const writing = useRef<AbortController | null>(null);
+  const [writingNow, setWritingNow] = useState(false);
+  const [writeResult, setWriteResult] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const tokenText = useTokenText();
+  // Leaving the form stops a call still running; nothing was saved by it.
+  useEffect(() => () => writing.current?.abort(), []);
 
   const hidden = hiddenKeys(fields, character.isMain);
   const required = requiredKeys(type, fields, character.isMain);
@@ -219,6 +242,44 @@ export function CharacterForm({
     const name = randomName(set, story.language, character.values.gender, others.map(characterName), String(character.values.name ?? ""));
     if (name) edit({ values: { ...character.values, name } });
     else setNameNote(t("characters.noNames"));
+  }
+
+  /** Three traits from the shared pool, never the same three as before (spec 7.1). */
+  function rollTraits() {
+    edit({ values: { ...character.values, personality_traits: randomTraits(language, character.values.personality_traits) } });
+  }
+
+  /** Gender, name, age, traits and the type's plain choices; texts stay (spec 7.1, decision 167). */
+  function rollCharacter() {
+    setErrors({});
+    edit({ values: randomizeCharacter({ type, character, language, set, others, picks }) });
+    setWriteResult(null);
+  }
+
+  /** One AI call that writes the text fields and the background around what the form holds. Fills the form only. */
+  async function writeRest() {
+    if (writing.current) return;
+    const controller = new AbortController();
+    writing.current = controller;
+    setWritingNow(true);
+    setWriteResult(null);
+    try {
+      const answer = await writeCharacterText(story, { ...character, values: normalize(fields, character.values) }, controller.signal);
+      setCharacter((now) => ({
+        ...now,
+        values: { ...now.values, ...answer.values },
+        background: answer.background || now.background,
+      }));
+      setDirty(true);
+      setSaveError(null);
+      setWriteResult({ kind: "ok", text: `${t("characters.written")} ${t("tokens.used", { amount: tokenText(answer.tokens) })}` });
+    } catch (e) {
+      if (e instanceof AiStopped) setWriteResult(null);
+      else setWriteResult({ kind: "error", text: e instanceof AiError ? e.message : t("characters.writeFailed", { error: message(e) }) });
+    } finally {
+      writing.current = null;
+      setWritingNow(false);
+    }
   }
 
   /** The whole form as the set's main character (spec 7.1). */
@@ -294,12 +355,47 @@ export function CharacterForm({
             </p>
           )}
         </div>
-        {character.isMain && set && (
-          <button type="button" className="btn" onClick={useSetMain}>
-            {/* Not random: it fills in the set's own main character (QA-07). */}
-            <UserCheckIcon className="btn-icon" aria-hidden />
-            {t("characters.useSetMain")}
+        <div className="row wrap">
+          {character.isMain && set && (
+            <button type="button" className="btn" onClick={useSetMain}>
+              {/* Not random: it fills in the set's own main character (QA-07). */}
+              <UserCheckIcon className="btn-icon" aria-hidden />
+              {t("characters.useSetMain")}
+            </button>
+          )}
+          <button type="button" className="btn" onClick={rollCharacter} disabled={writingNow} title={t("characters.randomizeHint")}>
+            <DiceFiveIcon className="btn-icon" aria-hidden />
+            {t("characters.randomize")}
           </button>
+        </div>
+      </div>
+
+      {/* Decision 167: the app rolls, the AI only writes the words around the rolled values. */}
+      <div className="panel write-rest">
+        <p className="muted">{t("characters.writeRestHint")}</p>
+        <div className="row wrap">
+          {writingNow ? (
+            <>
+              <span className="row writing-status" role="status">
+                <span className="spinner" aria-hidden="true" />
+                {t("characters.writing")}
+              </span>
+              <button type="button" className="btn" onClick={() => writing.current?.abort()}>
+                <StopIcon className="btn-icon" weight="fill" aria-hidden />
+                {t("common.stop")}
+              </button>
+            </>
+          ) : (
+            <button type="button" className="btn" onClick={() => void writeRest()}>
+              <SparkleIcon className="btn-icon" aria-hidden />
+              {t("characters.writeRest")}
+            </button>
+          )}
+        </div>
+        {writeResult && (
+          <p className={`result ${writeResult.kind}`} role={writeResult.kind === "error" ? "alert" : "status"}>
+            {writeResult.text}
+          </p>
         )}
       </div>
 
@@ -312,8 +408,8 @@ export function CharacterForm({
         rankOptions={ranks}
         pickOptions={picks}
         minAge={type.rules.minAge}
-        extras={
-          set
+        extras={{
+          ...(set
             ? {
                 name: (
                   <div className="row field-extra">
@@ -325,8 +421,16 @@ export function CharacterForm({
                   </div>
                 ),
               }
-            : undefined
-        }
+            : {}),
+          personality_traits: (
+            <div className="row field-extra">
+              <button type="button" className="btn small" onClick={rollTraits}>
+                <DiceFiveIcon className="btn-icon" aria-hidden />
+                {t("characters.randomTraits")}
+              </button>
+            </div>
+          ),
+        }}
         onChange={(key, value) => edit({ values: { ...character.values, [key]: value } })}
       />
 
@@ -357,7 +461,7 @@ export function CharacterForm({
         <button className="btn" onClick={back}>
           {t("common.cancel")}
         </button>
-        <button className="btn primary" onClick={save} disabled={busy || (!dirty && !isNew)}>
+        <button className="btn primary" onClick={save} disabled={busy || writingNow || (!dirty && !isNew)}>
           {isNew ? t("characters.create") : t("characters.save")}
         </button>
       </div>

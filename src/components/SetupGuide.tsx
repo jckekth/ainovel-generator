@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { errorText } from "../lib/errors";
+import { recommendationFor } from "../lib/models";
 import { openLink } from "../lib/platform";
 import Modal from "./Modal";
 import { MessageKey, t } from "../i18n";
@@ -41,6 +42,7 @@ interface Props {
 
 export default function SetupGuide({ baseUrl, onUseBaseUrl, onClose }: Props) {
   const [linkError, setLinkError] = useState<string | null>(null);
+  const recommended = recommendationFor(baseUrl);
 
   async function open(url: string) {
     try {
@@ -96,6 +98,8 @@ export default function SetupGuide({ baseUrl, onUseBaseUrl, onClose }: Props) {
         </li>
         <li>
           <strong>{t("guide.step6Title")}</strong> {t("guide.step6Text")}
+          {/* Decision 159: the same model the Model field offers. */}
+          {recommended && <> {t("guide.recommended", { provider: recommended.provider, model: recommended.model })}</>}
         </li>
       </ol>
 

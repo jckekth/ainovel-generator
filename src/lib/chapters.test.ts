@@ -45,6 +45,26 @@ describe("chapter files (spec 3, 5.4)", () => {
     expect(await readChapterSummary(ID, 1)).toEqual({ title: "At the Gate", summary: "He arrived.", openings: [] });
   });
 
+  it("keeps which opening is recommended, counted from 1 in the file, also through a rename (decision 164)", async () => {
+    await saveChapterSummary(ID, 1, { title: "The Gate", summary: "He arrived.", openings: ["Train at dawn", "Leave the sect"], recommendedOpening: 1 });
+    expect(await store.readText(`${chapterDir(ID, 1)}/summary.md`)).toContain("recommended_opening: 2\n");
+    await renameChapter(ID, 1, "Renamed");
+    expect(await readChapterSummary(ID, 1)).toMatchObject({ title: "Renamed", recommendedOpening: 1 });
+  });
+
+  it("marks no opening when the file names one that is not there (decision 164)", async () => {
+    for (const bad of ["3", "0", "first"]) {
+      await store.writeText(
+        `${chapterDir(ID, 1)}/summary.md`,
+        `---\ntitle: The Gate\nopenings: [Train at dawn, Leave the sect]\nrecommended_opening: ${bad}\n---\nHe arrived.\n`,
+      );
+      expect("recommendedOpening" in (await readChapterSummary(ID, 1))!, bad).toBe(false);
+    }
+    // A summary saved without openings never names one.
+    await saveChapterSummary(ID, 1, { title: "The Gate", summary: "He arrived.", openings: [], recommendedOpening: 0 });
+    expect(await store.readText(`${chapterDir(ID, 1)}/summary.md`)).not.toContain("recommended_opening");
+  });
+
   it("keeps the next chapter's openings in the summary's header, also through a rename (decision 65)", async () => {
     await saveChapterSummary(ID, 1, { title: "The Gate", summary: "He arrived.", openings: [" Train at dawn ", "", "Leave the sect"] });
     expect(await store.readText(`${chapterDir(ID, 1)}/summary.md`)).toContain("openings: [Train at dawn, Leave the sect]\n");

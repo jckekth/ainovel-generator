@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowClockwiseIcon,
+  ArrowCounterClockwiseIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   BookBookmarkIcon,
@@ -10,6 +11,7 @@ import {
   FlagCheckeredIcon,
   ListBulletsIcon,
   PenNibIcon,
+  StarIcon,
   StopIcon,
   XIcon,
 } from "@phosphor-icons/react";
@@ -22,7 +24,7 @@ import { AiError, AiStopped } from "../lib/ai";
 import { ChapterInfo, defaultTitle, listChapters, readChapterSummary, readChapterText } from "../lib/chapters";
 import type { StoryReadiness } from "../lib/characters";
 import { AI_LOG_ENABLED, aiLogDir } from "../lib/devlog";
-import { BlockVersion, chapterTexts, chooseVersion, chosenVersion, Draft, DraftBlock, saveDraft } from "../lib/draft";
+import { BlockVersion, chapterTexts, chooseVersion, chosenVersion, Draft, DraftBlock, loadDraft, saveDraft } from "../lib/draft";
 import {
   acceptEpilogue,
   endChapter,
@@ -35,8 +37,10 @@ import {
   summaryInFlight,
 } from "../lib/endChapter";
 import type { Values } from "../lib/fields";
+import { chapterCanReopen, reopenChapter, restartChapter, rewindChapter } from "../lib/goBack";
 import { chapterProgress, ChapterProgress, finaleReached, plannedChapters } from "../lib/length";
 import { music } from "../lib/music";
+import { notifyWaiting } from "../lib/notify";
 import { deathCanBeAccepted, nextBlockBlocked, writeBlock } from "../lib/novel";
 import {
   blockPicturePath,
@@ -49,7 +53,8 @@ import {
 import { loadSetting } from "../lib/setting";
 import { getStory, Story, StoryEnding } from "../lib/stories";
 import { getStoryType, hasSuggestions } from "../lib/storyTypes";
-import { formatTokens, Tokens } from "../lib/tokens";
+import { Tokens } from "../lib/tokens";
+import { useTokenText } from "../components/useTokenText";
 import { getUnsent, setUnsent } from "../lib/unsent";
 import ChapterReview from "./ChapterReview";
 import { errorText } from "../lib/errors";
@@ -66,6 +71,11 @@ interface Props {
   onWritingChange: (writing: boolean) => void;
   /** True while the End Chapter call runs, so leaving the story can ask first (decision 77). */
   onSummarizingChange: (summarizing: boolean) => void;
+  /**
+   * Called after a chapter was reopened (spec 5.8): the setting, the characters and the
+   * chapters on disk are no longer what the story's pages show, so they must load again.
+   */
+  onRestored: () => void;
 }
 
 export default function NovelTab({
@@ -76,6 +86,7 @@ export default function NovelTab({
   onDraftChanged,
   onWritingChange,
   onSummarizingChange,
+  onRestored,
 }: Props) {
   if (!ready.hasSetting || !ready.hasMainCharacter) {
     return (
@@ -108,6 +119,7 @@ export default function NovelTab({
       onDraftChanged={onDraftChanged}
       onWritingChange={onWritingChange}
       onSummarizingChange={onSummarizingChange}
+      onRestored={onRestored}
     />
   );
 }
@@ -182,13 +194,24 @@ function Novel({
   onDraftChanged,
   onWritingChange,
   onSummarizingChange,
+  onRestored,
 }: {
   story: Story;
   onStoryChanged: (story: Story) => void;
   onDraftChanged: () => void;
   onWritingChange: (writing: boolean) => void;
   onSummarizingChange: (summarizing: boolean) => void;
+  onRestored: () => void;
 }) {
+  /** A block is arriving. A chapter cannot be reopened under it: the reader stays usable meanwhile (decision 91). */
+  const [writing, setWriting] = useState(false);
+  const writingChanged = useCallback(
+    (now: boolean) => {
+      setWriting(now);
+      onWritingChange(now);
+    },
+    [onWritingChange],
+  );
   const [state, setState] = useState<NovelState | null>(null);
   const [setting, setSetting] = useState<Values | null>(null);
   const [chapters, setChapters] = useState<ChapterInfo[]>([]);
@@ -237,18 +260,25 @@ function Novel({
       .catch((e) => setLoadError(message(e)));
   }, [story]);
 
-  async function run(first: Progress, op: () => Promise<unknown>) {
+  /** Runs a step behind the progress dialog and says how it ended, for the notification (spec 9). */
+  async function run(first: Progress, op: () => Promise<unknown>): Promise<"done" | "stopped" | "failed"> {
     setProgress(first);
     setError(null);
+    let outcome: "done" | "stopped" | "failed" = "done";
     try {
       await op();
     } catch (e) {
       // Stop leaves the chapter saved and "summary pending"; that page says what to do next.
-      if (!(e instanceof AiStopped)) setError(message(e));
+      if (e instanceof AiStopped) outcome = "stopped";
+      else {
+        outcome = "failed";
+        setError(message(e));
+      }
     } finally {
       setProgress(null);
       await refresh();
     }
+    return outcome;
   }
 
   /** Runs the End Chapter call with a signal that Stop, or leaving the story, aborts. */
@@ -268,11 +298,22 @@ function Novel({
       stop: step === "writing-summary" ? () => controller.abort() : undefined,
     });
     try {
-      await run(at(first), () => op(controller.signal, (step) => setProgress(at(step))));
+      const outcome = await run(at(first), () => op(controller.signal, (step) => setProgress(at(step))));
+      // Decision 161: the review, or the reason it failed, is now waiting for the user.
+      if (outcome === "done") void notifyWaiting(t("notify.reviewReady", { story: story.title, n: chapter }));
+      else if (outcome === "failed") void notifyWaiting(t("notify.failed", { story: story.title }));
     } finally {
       summary.current = null;
       setSummarizing(false);
     }
+  }
+
+  /** Reopens a finished chapter (spec 5.8), then has the whole story load again from its files. */
+  async function reopen(n: number) {
+    music.endChapter();
+    await run({ title: t("steps.reopen", { n }), step: t("steps.reopening") }, () => reopenChapter(story, n));
+    // Also after a failure: some files may already be back, and opening the story finishes the rest.
+    onRestored();
   }
 
   if (loadError) return <div className="notice error">{loadError}</div>;
@@ -288,9 +329,20 @@ function Novel({
           chapters={chapters}
           number={reading}
           hasCurrent={state.kind !== "completed"}
+          inProgress={state.kind !== "completed" && state.kind !== "writing" && state.draft.chapter === reading}
+          draftHasBlocks={state.kind !== "completed" && state.draft.blocks.length > 0}
+          busy={writing || summarizing || !!progress}
           onOpen={setReading}
           onBack={() => setReading(null)}
+          onReopen={reopen}
         />
+      )}
+      {/* The step's progress and a failure must show over the reader too, where a reopen starts. */}
+      {reading !== null && progress && <ProgressDialog title={progress.title} step={progress.step} />}
+      {reading !== null && error && (
+        <div className="notice error" role="alert">
+          {error}
+        </div>
       )}
       {/* Decision 91: the chapter in progress stays mounted while an earlier one is read,
           so its blocks (and a block still arriving) are there when the reader comes back. */}
@@ -354,7 +406,7 @@ function Novel({
             setting={setting}
             disabled={!!progress}
             onDraftChanged={onDraftChanged}
-            onWritingChange={onWritingChange}
+            onWritingChange={writingChanged}
             onEndChapter={(draft, ending) => {
               // Each chapter starts in silence (spec 13.2).
               music.endChapter();
@@ -521,17 +573,40 @@ function ChapterReader({
   chapters,
   number,
   hasCurrent,
+  inProgress,
+  busy,
   onOpen,
   onBack,
+  onReopen,
 }: {
   story: Story;
   chapters: ChapterInfo[];
   number: number;
   /** False once the story is completed: there is no current chapter to go back to. */
   hasCurrent: boolean;
+  /** This chapter has ended but is still in its review: it is not finished, so there is nothing to reopen yet. */
+  inProgress: boolean;
+  /** A later chapter is being written; reopening this one deletes it too, and the confirmation says so. */
+  draftHasBlocks: boolean;
+  /** An AI call is running; nothing can be reopened under it. */
+  busy: boolean;
   onOpen: (n: number) => void;
   onBack: () => void;
+  onReopen: (n: number) => void;
 }) {
+  /** Null until it is known; false for a chapter finished before phase 9 (spec 5.8). */
+  const [canReopen, setCanReopen] = useState<boolean | null>(null);
+  const [confirmReopen, setConfirmReopen] = useState(false);
+  /** A chapter is being written; reopening this one deletes it too, and the confirmation says so. */
+  const [draftHasBlocks, setDraftHasBlocks] = useState(false);
+
+  /** Asks first. The draft is read from its file: the page above only knows it as it was when the story loaded. */
+  async function askToReopen() {
+    const draft = await loadDraft(story).catch(() => null);
+    setDraftHasBlocks(!!draft && draft.blocks.length > 0);
+    setConfirmReopen(true);
+  }
+  const tokenText = useTokenText();
   const storyId = story.id;
   const [chapter, setChapter] = useState<{
     title: string;
@@ -547,6 +622,11 @@ function ChapterReader({
   useEffect(() => {
     setChapter(null);
     setError(null);
+    setCanReopen(null);
+    setConfirmReopen(false);
+    chapterCanReopen(storyId, number)
+      .then(setCanReopen)
+      .catch(() => setCanReopen(false));
     (async () => {
       try {
         const summary = await readChapterSummary(storyId, number).catch(() => null);
@@ -565,6 +645,8 @@ function ChapterReader({
     })();
   }, [storyId, number]);
 
+  /** How many finished chapters come after this one; reopening it deletes them. */
+  const later = chapters.filter((c) => c.number > number).length;
   const index = chapters.findIndex((c) => c.number === number);
   const previous = index > 0 ? chapters[index - 1] : undefined;
   const next = index >= 0 ? chapters[index + 1] : undefined;
@@ -609,7 +691,7 @@ function ChapterReader({
             <h2>{chapter.title}</h2>
             <span className="muted">{t("reader.meta", { n: number })}</span>
           </header>
-          {chapter.tokens && <p className="hint">{t("tokens.used", { amount: formatTokens(chapter.tokens) })}</p>}
+          {chapter.tokens && <p className="hint">{t("tokens.used", { amount: tokenText(chapter.tokens) })}</p>}
           {/* Lite: the chapter's picture at its top (spec 14.3). A chapter with a summary scene can still get one. */}
           <Picture
             path={chapterPicturePath(storyId, number)}
@@ -622,7 +704,43 @@ function ChapterReader({
             </div>
           </article>
           {links}
+          {/* Spec 5.8: going back to a finished chapter. Set apart at the end, since it deletes chapters. */}
+          {!inProgress && canReopen !== null && (
+            <div className="panel reopen">
+              {canReopen ? (
+                <>
+                  <p className="muted">{t("reopen.hint")}</p>
+                  <button className="btn danger-outline" disabled={busy} onClick={() => void askToReopen()}>
+                    <ArrowCounterClockwiseIcon className="btn-icon" aria-hidden />
+                    {t("reopen.button")}
+                  </button>
+                </>
+              ) : (
+                <p className="muted">{t("reopen.old")}</p>
+              )}
+            </div>
+          )}
         </>
+      )}
+      {confirmReopen && (
+        <ConfirmModal
+          title={t("reopen.title", { n: number })}
+          text={[
+            t("reopen.what", { n: number }),
+            ...(later > 0 ? [tCount("reopen.later", later)] : []),
+            ...(draftHasBlocks ? [t("reopen.draft")] : []),
+            t("reopen.undone", { n: number }),
+            t("reopen.final"),
+          ]}
+          cancel={t("common.goBack")}
+          ok={t("reopen.ok", { n: number })}
+          danger
+          onCancel={() => setConfirmReopen(false)}
+          onOk={() => {
+            setConfirmReopen(false);
+            onReopen(number);
+          }}
+        />
       )}
     </section>
   );
@@ -654,7 +772,7 @@ function ProgressBar({ progress }: { progress: ChapterProgress }) {
 }
 
 type Run = { direction: string } | { regenerate: { hint: string } };
-type Confirm = "end-chapter" | "death" | "end-story" | "epilogue" | null;
+type Confirm = "end-chapter" | "death" | "end-story" | "epilogue" | "restart" | null;
 
 function ChapterWriter(props: {
   story: Story;
@@ -687,7 +805,12 @@ function ChapterWriter(props: {
     setUnsent(story.id, { hint: value });
   };
   const [confirm, setConfirm] = useState<Confirm>(null);
+  /** The block the user asked to rewind to, while the confirmation is open (spec 5.8). */
+  const [rewindTo, setRewindTo] = useState<number | null>(null);
   const [openings, setOpenings] = useState<string[]>([]);
+  /** The place of the opening the AI recommends, if it marked one (decision 164). */
+  const [bestOpening, setBestOpening] = useState<number | undefined>(undefined);
+  const tokenText = useTokenText();
   // Decision 126: without suggestions, every block needs the user's direction.
   const suggests = hasSuggestions(getStoryType(story.type));
   const images = useImageLevel();
@@ -702,7 +825,10 @@ function ChapterWriter(props: {
   useEffect(() => {
     if (chapter < 2 || props.initialDraft.epilogue || !suggests) return;
     readChapterSummary(story.id, chapter - 1)
-      .then((s) => setOpenings(s?.openings ?? []))
+      .then((s) => {
+        setOpenings(s?.openings ?? []);
+        setBestOpening(s?.recommendedOpening);
+      })
       .catch(() => setOpenings([])); // Without openings the direction box still works.
   }, [story.id, chapter, props.initialDraft.epilogue, suggests]);
 
@@ -725,7 +851,8 @@ function ChapterWriter(props: {
     try {
       const next = await writeBlock({ story, draft, ...what, signal: controller.signal, onText: setStreaming });
       setDraft(next);
-      setDirection("");
+      // A regenerated block used its old direction: what is typed for the next block stays (decision 172).
+      if (!("regenerate" in what)) setDirection("");
       setHint("");
       props.onDraftChanged();
       // A peak block brings in its music; a regenerated one uses its new version's mood (spec 13.2).
@@ -734,14 +861,50 @@ function ChapterWriter(props: {
       // Rich: the new version's picture is drawn in the background; writing never waits for it (spec 14.3).
       const version = latest && chosenVersion(latest);
       if (version?.picture) void drawBlockPicture(story, next.chapter, version);
+      // Decision 161: the story now waits for the user, who may be in another window.
+      const waiting = next.epilogue ? "notify.epilogueReady" : version?.died ? "notify.died" : "notify.blockReady";
+      void notifyWaiting(t(waiting, { story: story.title }));
     } catch (e) {
       if (e instanceof AiStopped) setNotice(t("writer.stopped"));
-      else if (e instanceof AiError) setError(e.message);
-      else setError(t("writer.blockFailed", { error: message(e) }));
+      else {
+        setError(e instanceof AiError ? e.message : t("writer.blockFailed", { error: message(e) }));
+        void notifyWaiting(t("notify.failed", { story: story.title }));
+      }
     } finally {
       abort.current = null;
       setStreaming(null);
       setRegenerating(false);
+    }
+  }
+
+  /** Spec 5.8: drops the blocks after this one; it is the latest block again. */
+  async function rewind(index: number) {
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await rewindChapter(story, draft, index);
+      setDraft(result.draft);
+      // The direction that led the wrong way comes back, to be changed and sent again; typed text is kept.
+      if (!direction.trim()) setDirection(result.direction);
+      setHint("");
+      setNotice(t("rewind.done", { n: index + 1 }));
+      props.onDraftChanged();
+    } catch (e) {
+      setError(t("rewind.failed", { error: message(e) }));
+    }
+  }
+
+  /** Spec 5.8: drops every block; the chapter starts again from its Start screen. */
+  async function restart() {
+    setError(null);
+    setNotice(null);
+    try {
+      setDraft(await restartChapter(story, draft));
+      setHint("");
+      music.endChapter();
+      props.onDraftChanged();
+    } catch (e) {
+      setError(t("restart.failed", { error: message(e) }));
     }
   }
 
@@ -808,9 +971,10 @@ function ChapterWriter(props: {
           </p>
           {openings.length > 0 && (
             <div className="suggestions" role="group" aria-label={t("start.openings")}>
-              {openings.map((o) => (
+              {openings.map((o, i) => (
                 <button key={o} className="btn suggestion" disabled={!idle} onClick={() => run({ direction: o })}>
-                  {o}
+                  <span className="suggestion-action">{o}</span>
+                  {i === bestOpening && <RecommendedTag />}
                 </button>
               ))}
             </div>
@@ -859,6 +1023,17 @@ function ChapterWriter(props: {
                   onDraw={images === "rich" ? () => void drawBlockPicture(story, draft.chapter, version) : undefined}
                 />
                 <BlockTokens version={version} />
+                {/* Spec 5.8: every block but the latest can be gone back to. */}
+                {!epilogue && idle && i < blocks.length - 1 && (
+                  <button
+                    className="link rewind"
+                    aria-label={`${t("rewind.button")}: ${t("rewind.block", { n: i + 1 })}`}
+                    onClick={() => setRewindTo(i)}
+                  >
+                    <ArrowCounterClockwiseIcon className="btn-icon" aria-hidden />
+                    {t("rewind.button")}
+                  </button>
+                )}
               </div>
             );
           })}
@@ -935,6 +1110,7 @@ function ChapterWriter(props: {
                 return (
                   <button key={a} className="btn suggestion" onClick={() => run({ direction: a })}>
                     <span className="suggestion-action">{a}</span>
+                    {i === chosenVersion(latest).recommended && <RecommendedTag />}
                     {/* Decision 86: what it might do; only the action is sent. */}
                     {note && <span className="suggestion-note">{note}</span>}
                   </button>
@@ -962,7 +1138,7 @@ function ChapterWriter(props: {
         <div className="action-bar" role="region" aria-label={t("bar.region")}>
           {!epilogue && <ProgressBar progress={progress} />}
           {!epilogue && draft.tokens && (
-            <span className="muted bar-tokens">{t("tokens.chapterSoFar", { amount: formatTokens(draft.tokens) })}</span>
+            <span className="muted bar-tokens">{t("tokens.chapterSoFar", { amount: tokenText(draft.tokens) })}</span>
           )}
           {busy && (
             <div className="row writing">
@@ -975,6 +1151,12 @@ function ChapterWriter(props: {
                 {t("common.stop")}
               </button>
             </div>
+          )}
+          {!epilogue && latest && (
+            <button className="btn danger-outline" disabled={!idle} onClick={() => setConfirm("restart")}>
+              <ArrowCounterClockwiseIcon className="btn-icon" aria-hidden />
+              {t("restart.button")}
+            </button>
           )}
           {!epilogue && latest && !died && (
             <button
@@ -999,6 +1181,35 @@ function ChapterWriter(props: {
           onOk={() => {
             setConfirm(null);
             props.onEndChapter(draft);
+          }}
+        />
+      )}
+      {confirm === "restart" && (
+        <ConfirmModal
+          title={t("restart.title", { n: draft.chapter })}
+          text={t("restart.text")}
+          cancel={t("common.goBack")}
+          ok={t("restart.ok")}
+          danger
+          onCancel={() => setConfirm(null)}
+          onOk={() => {
+            setConfirm(null);
+            void restart();
+          }}
+        />
+      )}
+      {rewindTo !== null && (
+        <ConfirmModal
+          title={t("rewind.title", { n: rewindTo + 1 })}
+          text={tCount("rewind.text", blocks.length - 1 - rewindTo)}
+          cancel={t("common.goBack")}
+          ok={t("rewind.ok")}
+          danger
+          onCancel={() => setRewindTo(null)}
+          onOk={() => {
+            const index = rewindTo;
+            setRewindTo(null);
+            void rewind(index);
           }}
         />
       )}
@@ -1046,19 +1257,31 @@ function ChapterWriter(props: {
   );
 }
 
+/** Marks the action or opening the AI would choose (decision 164). Advice only: every choice works the same way. */
+function RecommendedTag() {
+  return (
+    <span className="suggestion-tag">
+      <StarIcon className="btn-icon" weight="fill" aria-hidden />
+      {t("next.recommended")}
+    </span>
+  );
+}
+
 /** The tokens one block used (spec 6.6); blocks from before phase 6 have none. */
 function BlockTokens({ version }: { version: BlockVersion }) {
+  const tokenText = useTokenText();
   if (!version.tokens) return null;
   return (
     <p className="block-tokens" title={t("tokens.block")}>
-      {formatTokens(version.tokens)}
+      {tokenText(version.tokens)}
     </p>
   );
 }
 
 function ConfirmModal(props: {
   title: string;
-  text: string;
+  /** One paragraph, or several when the confirmation has more than one thing to say. */
+  text: string | string[];
   cancel: string;
   ok: string;
   danger?: boolean;
@@ -1067,7 +1290,9 @@ function ConfirmModal(props: {
 }) {
   return (
     <Modal title={props.title} onClose={props.onCancel}>
-      <p>{props.text}</p>
+      {(Array.isArray(props.text) ? props.text : [props.text]).map((paragraph) => (
+        <p key={paragraph}>{paragraph}</p>
+      ))}
       <div className="actions">
         <button className="btn" onClick={props.onCancel}>
           {props.cancel}

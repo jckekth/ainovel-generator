@@ -6,7 +6,7 @@
  */
 import { t } from "../i18n";
 import { AiConfig, AiError, AiStopped, ChatMessage, chatBody, streamChat, Usage } from "./ai";
-import { parseBlock, visibleText } from "./block";
+import { parseBlock, placeRecommended, visibleText } from "./block";
 import { chapterEnded, loadStoryContext } from "./chapters";
 import { listCharacters } from "./characters";
 import { writeAiLog } from "./devlog";
@@ -210,13 +210,14 @@ export async function writeBlock(options: WriteBlockOptions): Promise<Draft> {
       Hint: hint || "(none)",
     },
     read: (raw) => {
-      const block = parseBlock(raw);
+      const block = placeRecommended(parseBlock(raw));
       if (!block.text) throw new AiError(t("error.emptyBlock"));
       return {
         value: block,
         facts: {
           "Answer format complete": block.complete ? "yes" : "no (no === NEXT === line)",
           "Suggested actions": block.actions.map((a, i) => (block.notes[i] ? `${a} (${block.notes[i]})` : a)).join(" | ") || "(none)",
+          "Recommended action": block.recommended !== undefined ? block.actions[block.recommended] : "(none)",
           "Main character died": block.died ? "yes" : "no",
           Mood: block.mood ?? "none",
           ...(settings.images === "rich" ? { Picture: block.picture ?? "(none)" } : {}),
@@ -236,6 +237,7 @@ export async function writeBlock(options: WriteBlockOptions): Promise<Draft> {
     createdAt: new Date().toISOString(),
     tokens,
   };
+  if (!noActions && parsed.recommended !== undefined) version.recommended = parsed.recommended;
   // Music for this block (spec 13); the epilogue may ask for a happy or sad close too.
   if (parsed.mood) version.mood = parsed.mood;
   // The page asks for the picture once the draft is saved (spec 14.3); writing never waits for it.

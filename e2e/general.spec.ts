@@ -14,11 +14,13 @@ test("E2E-56: a General story needs its world and a direction for every block, a
   await setUpMockAi(page);
   await createStory(page, "Tea and Clues", "General");
 
-  // The setting starts empty, without Randomize, and the genre and the world must be filled.
+  // The setting starts empty, without Randomize world (no sets), and the genre and the world must be filled.
   await openTab(page, "Setting");
   const setting = panel(page);
   await expect(setting.getByRole("heading", { name: "About your world" })).toBeVisible();
-  await expect(setting.getByRole("button", { name: "Randomize" })).toHaveCount(0);
+  await expect(setting.getByRole("button", { name: "Randomize world" })).toHaveCount(0);
+  // Randomize mood needs no set: it rolls the tone (decision 166).
+  await expect(setting.getByRole("button", { name: "Randomize mood" })).toBeVisible();
   await expect(setting.getByLabel(/^Genre and style/)).toHaveValue("");
   await setting.getByRole("button", { name: "Save setting" }).click();
   await expect(setting.getByText("Genre and style is required.")).toBeVisible();

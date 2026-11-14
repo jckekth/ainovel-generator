@@ -57,3 +57,54 @@ export function readTokens(raw: unknown): Tokens | undefined {
 export function formatTokens(tokens: Tokens): string {
   return t(tokens.estimated ? "tokens.amountEstimated" : "tokens.amount", { input: tokens.input, output: tokens.output });
 }
+
+/** What the model costs, in US dollars per 1 million tokens (spec 6.6, decision 160). */
+export interface Prices {
+  input: number;
+  output: number;
+}
+
+/** The two prices from Settings, or null when either is missing: then no cost is shown anywhere. */
+export function pricesOf(settings: { priceInput: number | null; priceOutput: number | null }): Prices | null {
+  const { priceInput: input, priceOutput: output } = settings;
+  return isPrice(input) && isPrice(output) ? { input, output } : null;
+}
+
+/** A price is a number of dollars, zero or more; zero is a model that costs nothing, such as a local one. */
+export function isPrice(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+/**
+ * The price typed in a Settings field, or null when it is not one. A comma counts
+ * as the decimal point, as many keyboards type it ("0,5"); empty text is no price.
+ */
+export function readPrice(text: string): number | null {
+  const typed = text.trim().replace(",", ".");
+  if (!/^\d*\.?\d+$|^\d+\.$/.test(typed)) return null;
+  const value = Number(typed);
+  return isPrice(value) ? value : null;
+}
+
+/** What these tokens cost in US dollars at these prices. */
+export function tokenCost(tokens: Tokens, prices: Prices): number {
+  return (tokens.input * prices.input + tokens.output * prices.output) / 1_000_000;
+}
+
+/**
+ * "≈ $0.012": three decimals under one dollar, since a block costs a fraction of
+ * a cent, and two from there. Always "≈", and rounded up, so the cost shown is
+ * not under the bill: providers discount cached input and round in their own way.
+ */
+export function formatCost(dollars: number): string {
+  const places = dollars < 1 ? 3 : 2;
+  const unit = 10 ** places;
+  // The small step back keeps an exact amount such as 0.012 from rounding up to 0.013.
+  const shown = Math.max(Math.ceil(dollars * unit - 1e-9) / unit, 0);
+  return `≈ $${shown.toFixed(shown >= 1 ? 2 : 3)}`;
+}
+
+/** The tokens, followed by their cost when the price is known: "1,200 in · 300 out tokens · ≈ $0.001". */
+export function formatTokensWithCost(tokens: Tokens, prices: Prices | null): string {
+  return prices ? `${formatTokens(tokens)} · ${formatCost(tokenCost(tokens, prices))}` : formatTokens(tokens);
+}

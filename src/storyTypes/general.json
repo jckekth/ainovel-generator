@@ -53,6 +53,7 @@
   ],
   "settingDefaults": { "tone": [] },
   "rules": { "defaultAge": 20 },
+  "randomize": { "world": [], "mood": [], "roll": [], "write": ["abilities_notes"], "age": [18, 50] },
   "imageStyle": "Monochrome pencil sketch on white paper, fine graphite shading and cross-hatching, like an illustration in a printed novel.",
   "prompt": [
     "The genre and style of this novel are the ones in the setting's genre and style field. Write in that genre, with its usual conventions, vocabulary and pacing, and in that style.",

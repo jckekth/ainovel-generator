@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { CompassIcon, FolderOpenIcon, KeyIcon, PlugsIcon } from "@phosphor-icons/react";
+import { CompassIcon, FolderOpenIcon, KeyIcon, PlugsIcon, StarIcon } from "@phosphor-icons/react";
 import SetupGuide from "../components/SetupGuide";
 import { LOCALE_NAMES, LOCALES, MessageKey, t, tCount } from "../i18n";
-import { AiError, listModels } from "../lib/ai";
+import { AiError, listModels, listModelsWithPrices } from "../lib/ai";
 import { errorText } from "../lib/errors";
+import { knownPrice, recommendationFor } from "../lib/models";
+import { askToNotify } from "../lib/notify";
 import { isTauri, openFolder } from "../lib/platform";
 import { costText, loadImageConfig } from "../lib/pictures";
 import { deleteApiKey, deleteImageKey, getApiKey, getImageKey, setApiKey, setImageKey } from "../lib/secrets";
@@ -16,6 +18,8 @@ import {
   ImageLevel,
 } from "../lib/settings";
 import { store } from "../lib/storage";
+import { readPrice } from "../lib/tokens";
+import type { ModelPrice } from "../models.config";
 
 interface Props {
   settings: AppSettings;
@@ -50,6 +54,61 @@ export default function Settings({ settings, firstRun, hasKey, onChange, onKeyCh
   useEffect(() => {
     void store.rootPath().then(setDataPath);
   }, []);
+  // Another provider has other models: the list from the last test no longer applies.
+  useEffect(() => {
+    setModels([]);
+    setListedPrices({});
+  }, [baseUrl]);
+  /** Prices the provider's own model list gave at the last test (OpenRouter sends them). */
+  const [listedPrices, setListedPrices] = useState<Record<string, ModelPrice>>({});
+  // The price fields keep what is typed, so half a number is not thrown away while typing.
+  const shown = (price: number | null) => (price === null ? "" : String(price));
+  const [priceIn, setPriceIn] = useState(shown(settings.priceInput));
+  const [priceOut, setPriceOut] = useState(shown(settings.priceOutput));
+
+  /**
+   * The price change that goes with a new model or provider (spec 9, decision 160):
+   * the known price, or none. A price the user typed is never replaced.
+   */
+  function pricesFor(url: string, name: string, listed = listedPrices): Partial<AppSettings> {
+    if (settings.priceTyped) return {};
+    const price = knownPrice(url, name, listed);
+    setPriceIn(shown(price?.input ?? null));
+    setPriceOut(shown(price?.output ?? null));
+    return { priceInput: price?.input ?? null, priceOutput: price?.output ?? null };
+  }
+
+  /** Saves the typed prices. Emptying both gives the fields back to the app, which fills in the known price. */
+  function savePrices() {
+    if (!priceIn.trim() && !priceOut.trim()) {
+      const price = knownPrice(baseUrl, model, listedPrices);
+      setPriceIn(shown(price?.input ?? null));
+      setPriceOut(shown(price?.output ?? null));
+      patch({ priceTyped: false, priceInput: price?.input ?? null, priceOutput: price?.output ?? null });
+      return;
+    }
+    const next = { priceInput: readPrice(priceIn), priceOutput: readPrice(priceOut) };
+    // A price that was understood is shown as it is saved ("0,5" becomes "0.5"); other text stays to be corrected.
+    if (next.priceInput !== null) setPriceIn(shown(next.priceInput));
+    if (next.priceOutput !== null) setPriceOut(shown(next.priceOutput));
+    // Leaving a field without changing a price the app filled in is not typing one.
+    if (next.priceInput === settings.priceInput && next.priceOutput === settings.priceOutput) return;
+    patch({ priceTyped: true, ...next });
+  }
+  /** Text in a price field that is not a price: said under the fields, not passed off as "not known". */
+  const priceInvalid = [priceIn, priceOut].some((text) => text.trim() !== "" && readPrice(text) === null);
+  const recommended = recommendationFor(baseUrl, models);
+  const [notifyResult, setNotifyResult] = useState<Result>(null);
+
+  /** Turning notifications on asks the system first; a refusal leaves the setting off (spec 9, decision 161). */
+  async function setNotifications(on: boolean) {
+    setNotifyResult(null);
+    if (on && !(await askToNotify())) {
+      setNotifyResult({ kind: "error", text: t("settings.notificationsDenied") });
+      return;
+    }
+    patch({ notifications: on });
+  }
 
   function patch(change: Partial<AppSettings>) {
     void onChange({ ...settings, ...change });
@@ -84,8 +143,11 @@ export default function Settings({ settings, firstRun, hasKey, onChange, onKeyCh
     setTestResult(null);
     try {
       const apiKey = keyInput.trim() || (await getApiKey()) || "";
-      const found = await listModels({ baseUrl, apiKey });
+      const { ids: found, prices } = await listModelsWithPrices({ baseUrl, apiKey });
       setModels(found);
+      setListedPrices(prices);
+      // A provider that lists its prices (OpenRouter) fills them in for the model in use.
+      if (prices[model.trim()]) patch(pricesFor(baseUrl, model, prices));
       setTestResult({ kind: "ok", text: tCount("settings.connected", found.length) });
     } catch (e) {
       setTestResult({
@@ -133,7 +195,7 @@ export default function Settings({ settings, firstRun, hasKey, onChange, onKeyCh
           baseUrl={baseUrl}
           onUseBaseUrl={(url) => {
             setBaseUrl(url);
-            patch({ baseUrl: url });
+            patch({ baseUrl: url, ...pricesFor(url, model, {}) });
           }}
           onClose={() => setGuideOpen(false)}
         />
@@ -182,13 +244,13 @@ export default function Settings({ settings, firstRun, hasKey, onChange, onKeyCh
               id="base-url"
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
-              onBlur={() => patch({ baseUrl: baseUrl.trim() })}
+              onBlur={() => patch({ baseUrl: baseUrl.trim(), ...pricesFor(baseUrl, model) })}
             />
             <button
               className="btn"
               onClick={() => {
                 setBaseUrl(DEFAULT_SETTINGS.baseUrl);
-                patch({ baseUrl: DEFAULT_SETTINGS.baseUrl });
+                patch({ baseUrl: DEFAULT_SETTINGS.baseUrl, ...pricesFor(DEFAULT_SETTINGS.baseUrl, model, {}) });
               }}
               disabled={baseUrl === DEFAULT_SETTINGS.baseUrl}
             >
@@ -218,16 +280,73 @@ export default function Settings({ settings, firstRun, hasKey, onChange, onKeyCh
             onChange={(e) => {
               setModel(e.target.value);
               // Picking from the list fires change without a blur, so save right away.
-              if (models.includes(e.target.value)) patch({ model: e.target.value });
+              if (models.includes(e.target.value)) patch({ model: e.target.value, ...pricesFor(baseUrl, e.target.value) });
             }}
-            onBlur={() => patch({ model: model.trim() })}
+            onBlur={() => patch({ model: model.trim(), ...pricesFor(baseUrl, model) })}
           />
           <datalist id="model-list">
             {models.map((m) => (
               <option key={m} value={m} />
             ))}
           </datalist>
+          {/* Decision 159: a known provider comes with a model to start with. */}
+          {recommended && (
+            <>
+              <button
+                className="btn recommended-model"
+                disabled={!recommended.usable || model.trim() === recommended.model}
+                onClick={() => {
+                  setModel(recommended.model);
+                  patch({ model: recommended.model, ...pricesFor(baseUrl, recommended.model) });
+                }}
+              >
+                <StarIcon className="btn-icon" aria-hidden />
+                {t("settings.useRecommended", { model: recommended.model })}
+              </button>
+              <p className="hint">
+                {recommended.usable
+                  ? t("settings.recommendedHint", { provider: recommended.provider })
+                  : t("settings.recommendedMissing", { model: recommended.model })}
+              </p>
+            </>
+          )}
         </div>
+
+        {/* Decision 160: with both prices, every token count also shows what it cost. */}
+        <fieldset className="field">
+          <legend>{t("settings.price")}</legend>
+          <div className="price-fields">
+            <label>
+              {t("settings.priceInput")}
+              <input
+                inputMode="decimal"
+                value={priceIn}
+                placeholder="0.00"
+                onChange={(e) => setPriceIn(e.target.value)}
+                onBlur={savePrices}
+              />
+            </label>
+            <label>
+              {t("settings.priceOutput")}
+              <input
+                inputMode="decimal"
+                value={priceOut}
+                placeholder="0.00"
+                onChange={(e) => setPriceOut(e.target.value)}
+                onBlur={savePrices}
+              />
+            </label>
+          </div>
+          {priceInvalid ? (
+            <p className="result error" role="alert">
+              {t("settings.priceInvalid")}
+            </p>
+          ) : (
+            <p className="hint">
+              {settings.priceInput === null || settings.priceOutput === null ? t("settings.priceUnknown") : t("settings.priceHint")}
+            </p>
+          )}
+        </fieldset>
 
         <fieldset className="field">
           <legend>{t("settings.budget")}</legend>
@@ -356,6 +475,28 @@ export default function Settings({ settings, firstRun, hasKey, onChange, onKeyCh
       </section>
 
       <ImageSettings settings={settings} patch={patch} />
+
+      <section className="panel">
+        <h2>{t("settings.app")}</h2>
+        <fieldset className="field">
+          <legend>{t("settings.notifications")}</legend>
+          <div className="segmented">
+            {([true, false] as const).map((on) => (
+              <label key={String(on)} className={settings.notifications === on ? "seg selected" : "seg"}>
+                <input
+                  type="radio"
+                  name="notifications"
+                  checked={settings.notifications === on}
+                  onChange={() => void setNotifications(on)}
+                />
+                {on ? t("settings.artOn") : t("settings.artOff")}
+              </label>
+            ))}
+          </div>
+          <p className="hint">{t("settings.notificationsHint")}</p>
+          {notifyResult && <p className={`result ${notifyResult.kind}`}>{notifyResult.text}</p>}
+        </fieldset>
+      </section>
 
       <section className="panel">
         <h2>{t("settings.data")}</h2>

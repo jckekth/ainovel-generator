@@ -33,8 +33,8 @@ test.describe("E2E-21: every mock error names the problem and the next step (spe
     await readyStory(page);
     await page.getByRole("button", { name: "Settings" }).click();
     await page.getByRole("button", { name: "Remove", exact: true }).click();
+    // The story stayed open behind Settings (decision 157).
     await page.getByRole("button", { name: "Stories", exact: true }).click();
-    await page.getByRole("button", { name: /^Open Azure Peaks/ }).click();
     await panel(page).getByRole("button", { name: "Start chapter 1" }).click();
     await expect(panel(page).getByRole("alert")).toHaveText("There is no API key yet. Add one in Settings, then try again.");
   });
@@ -55,11 +55,16 @@ test("E2E-22: leaving a story with unsaved Setting edits asks first (spec 9)", a
   await expect(page.getByRole("tab", { name: "Setting" })).toHaveAttribute("aria-selected", "true");
   await expect(panel(page).getByLabel(/Background summary of the world/)).toHaveValue("A changed world.");
 
-  // The rail asks too; Discard leaves, and the saved setting is unchanged.
+  // Settings is not leaving: it does not ask, and the edit is still there on return (decision 157).
   await page.getByRole("button", { name: "Settings" }).click();
-  await dialog.getByRole("button", { name: "Discard changes" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
   await page.getByRole("button", { name: "Stories", exact: true }).click();
+  await expect(panel(page).getByLabel(/Background summary of the world/)).toHaveValue("A changed world.");
+
+  // Stories, clicked inside the story, leaves it and asks; Discard leaves, and the saved setting is unchanged.
+  await page.getByRole("button", { name: "Stories", exact: true }).click();
+  await dialog.getByRole("button", { name: "Discard changes" }).click();
   await page.getByRole("button", { name: /^Open Unsaved Edits/ }).click();
   await openTab(page, "Setting");
   await expect(panel(page).getByLabel(/Background summary of the world/)).toHaveValue("The first world.");

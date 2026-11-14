@@ -3,7 +3,8 @@
  *
  * Every step keeps its result in files (decision 50), so closing the app at
  * any point loses nothing:
- *   1. endChapter: the ending (if any) goes into the draft, then chapter.md is
+ *   1. endChapter: the ending (if any) goes into the draft, the story's files are
+ *      copied to the chapter's before/ folder (goBack.ts), then chapter.md is
  *      written; the chapter is now ended. Then story.json is updated.
  *   2. summarizeChapter: one AI call; the proposals (review.json), the used
  *      scenes list, the new "story so far", and last the chapter's summary.md
@@ -12,7 +13,8 @@
  *      (decision 76). If it fails, retry with summarizeChapter. Only one call
  *      per story runs at a time (decision 77).
  *   3. The user answers each proposal; approving writes it at once.
- *   4. finishChapter: snapshot, then the draft is deleted.
+ *   4. finishChapter: snapshot, the blocks are saved as blocks.json (goBack.ts),
+ *      then the draft is deleted.
  *
  * story.json is not the marker of any step: reconcileStory rebuilds its
  * chapterCount and ending from the files above, so a failed story.json write
@@ -40,6 +42,7 @@ import { choiceToEnglish, coerce, FieldDef, localizeChoices, normalize, pickOpti
 import { estimateTokens, tokensToLength } from "./length";
 import { addTokens } from "./tokens";
 import { formatMarkDoc } from "./markdoc";
+import { saveBefore, saveChapterBlocks } from "./goBack";
 import { deathCanBeAccepted, loadAiConfig, loggedCall } from "./novel";
 import { drawChapterPicture, keepChapterPictures } from "./pictures";
 import { BUDGETS } from "./prompt";
@@ -122,6 +125,8 @@ export interface EndChapterAnswer {
   scenes: string[];
   /** Two or three ways the next chapter could open (decision 65). */
   nextOpenings: string[];
+  /** The place in `nextOpenings` of the one the AI recommends (decision 164). */
+  recommendedOpening?: number;
   /** The chapter's key scene for its Lite picture (spec 14.2); empty when not asked for or left out. */
   picture: string;
   changes: { character: string; field: string; newValue: unknown; reason: string }[];
@@ -152,12 +157,17 @@ export function parseEndChapter(raw: string): EndChapterAnswer {
   }
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []) as Record<string, unknown>[];
   const strings = (v: unknown) => (Array.isArray(v) ? v.map(str).filter(Boolean) : []);
+  const nextOpenings = strings(obj.next_openings).slice(0, 3);
+  // Decision 164: the AI counts from 1; a number outside the list means no opening is marked.
+  const best = Number(obj.recommended_opening);
+  const recommendedOpening = Number.isInteger(best) && best >= 1 && best <= nextOpenings.length ? best - 1 : undefined;
   return {
     title: str(obj.title),
     chapterSummary,
     storySummary,
     scenes: strings(obj.scenes),
-    nextOpenings: strings(obj.next_openings).slice(0, 3),
+    nextOpenings,
+    ...(recommendedOpening !== undefined ? { recommendedOpening } : {}),
     picture: str(obj.picture),
     changes: list(obj.character_changes).map((c) => ({
       character: str(c.character),
@@ -240,7 +250,7 @@ export function buildEndChapterPrompt(input: EndChapterPromptInput): ChatMessage
   const suggests = hasSuggestions(input.type);
   const system = [
     `You are the editor of an interactive ${input.type.name.toLowerCase()} novel. Chapter ${input.chapter} has just ended. Read it and answer with one JSON object and nothing else, in this shape:`,
-    `{"title": "...", "chapter_summary": "...", "story_summary": "...", "scenes": ["..."], ${suggests ? '"next_openings": ["..."], ' : ""}${input.picture ? '"picture": "...", ' : ""}"character_changes": [{"character": "...", "field": "...", "new_value": ..., "reason": "..."}], "new_characters": [{"name": "...", "fields": {"field": "value"}, "background": "...", "reason": "..."}]}`,
+    `{"title": "...", "chapter_summary": "...", "story_summary": "...", "scenes": ["..."], ${suggests ? '"next_openings": ["..."], "recommended_opening": 1, ' : ""}${input.picture ? '"picture": "...", ' : ""}"character_changes": [{"character": "...", "field": "...", "new_value": ..., "reason": "..."}], "new_characters": [{"name": "...", "fields": {"field": "value"}, "background": "...", "reason": "..."}]}`,
     [
       `- title: a short chapter title in ${input.language}.`,
       `- chapter_summary: about 150 words in ${input.language}: what happened in this chapter.`,
@@ -252,6 +262,9 @@ export function buildEndChapterPrompt(input: EndChapterPromptInput): ChatMessage
         (scenesOverCap ? " The current list is longer than that: merge similar lines into broader ones." : ""),
       suggests &&
         `- next_openings: two or three short, different ways the next chapter could open, in ${input.language}, each saying what the main character does next, starting with their name or the action, never phrased as a request (no "Have …", "請…" or "讓…"). Write them as a native ${input.language} speaker would. None of them may stage a scene from the scenes list again.`,
+      // Decision 164: one opening is marked as the recommended one.
+      suggests &&
+        "- recommended_opening: the number (1, 2 or 3) of the opening in next_openings that best serves the pacing and arc of the story now. It is not always 1.",
       // Spec 14.2: the scene for the chapter's Lite picture, in English for the image model.
       input.picture &&
         "- picture: one or two sentences in English describing the chapter's most striking moment as a picture: who is there (by their names as written in the story), where, what is happening, the light and the mood. Describe only what can be seen; no dialogue, no text. Keep it non-explicit.",
@@ -408,6 +421,8 @@ export async function endChapter(
       if (ending) marked.ending = ending;
       await saveDraft(story.id, marked);
     }
+    // Spec 5.8: how the story stands now, before this chapter's summary and review change it.
+    await saveBefore(story.id, n);
     await saveChapterText(story.id, n, chapterTexts(draft).join("\n\n"));
   }
   const updated = await updateStory(story.id, {
@@ -534,6 +549,7 @@ async function runSummary(
     summary: answer.chapterSummary,
     // Decision 125: no openings in a type without suggestions, even if the AI sent some.
     openings: hasSuggestions(type) ? answer.nextOpenings : [],
+    ...(hasSuggestions(type) && answer.recommendedOpening !== undefined ? { recommendedOpening: answer.recommendedOpening } : {}),
     tokens: chapterTokens,
     ...(settings.images === "lite" && answer.picture ? { picture: answer.picture } : {}),
   });
@@ -588,6 +604,25 @@ export async function approveProposal(story: Story, n: number, id: string): Prom
   return answer(story.id, n, id, "approved");
 }
 
+/**
+ * Approve all (spec 5.4, decision 158): approves every proposal without an answer, one
+ * after another, as a click on each would. One that cannot be applied (a new character
+ * that fails the form's checks, a character that is gone) stays unanswered for the user;
+ * `left` names them.
+ */
+export async function approveAll(story: Story, n: number): Promise<{ review: Review; left: string[] }> {
+  const pending = (await loadReview(story.id, n)).proposals.filter((p) => p.status === "pending");
+  const left: string[] = [];
+  for (const proposal of pending) {
+    try {
+      await approveProposal(story, n, proposal.id);
+    } catch {
+      left.push(proposal.kind === "new" ? proposal.name : proposal.characterName);
+    }
+  }
+  return { review: await loadReview(story.id, n), left: [...new Set(left)] };
+}
+
 /** The character a "new character" proposal describes, for saving or for editing in the form first. */
 export function newCharacterFrom(proposal: NewCharacterProposal): Character {
   return { id: "", isMain: false, values: { ...proposal.values }, background: proposal.background, extra: {} };
@@ -611,7 +646,11 @@ export async function finishChapter(story: Story, n: number): Promise<Story> {
   await snapshotChapter(story.id, n);
   // Rich pictures move to the chapter with the blocks they belong to (decision 146).
   const draft = await loadDraft(story);
-  if (draft.chapter === n) await keepChapterPictures(story.id, draft);
+  if (draft.chapter === n) {
+    // The blocks outlive the draft, so the chapter can be reopened later (spec 5.8).
+    await saveChapterBlocks(story.id, draft);
+    await keepChapterPictures(story.id, draft);
+  }
   await deleteDraft(story.id);
   return updateStory(story.id, {});
 }
@@ -651,10 +690,15 @@ export async function endStory(story: Story, draft: Draft): Promise<Story> {
 export async function acceptEpilogue(story: Story, draft: Draft): Promise<Story> {
   if (!draft.epilogue || draft.blocks.length === 0) throw new Error(t("error.noEpilogue"));
   const n = draft.chapter;
-  if (!(await chapterEnded(story.id, n))) await saveChapterText(story.id, n, chapterTexts(draft).join("\n\n"));
+  if (!(await chapterEnded(story.id, n))) {
+    // The epilogue can be reopened like any chapter (spec 5.8).
+    await saveBefore(story.id, n);
+    await saveChapterText(story.id, n, chapterTexts(draft).join("\n\n"));
+  }
   const summary: ChapterSummary = { title: "Epilogue", summary: "", tokens: draft.tokens };
   await saveChapterSummary(story.id, n, summary);
   await snapshotChapter(story.id, n);
+  await saveChapterBlocks(story.id, draft);
   await keepChapterPictures(story.id, draft);
   await deleteDraft(story.id);
   await updateStory(story.id, { chapterCount: Math.max(story.chapterCount, n), status: "completed" });

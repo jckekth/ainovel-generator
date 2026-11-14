@@ -1,0 +1,23 @@
+{
+  "en": [
+    "Stubborn", "Loyal", "Quick to anger", "Patient", "Watchful", "Proud", "Curious", "Cautious",
+    "Reckless", "Generous", "Greedy", "Honest", "Sly", "Gentle", "Cold", "Cheerful",
+    "Gloomy", "Ambitious", "Lazy", "Hard-working", "Brave", "Timid", "Kind", "Ruthless",
+    "Witty", "Blunt", "Secretive", "Trusting", "Suspicious", "Calm", "Restless", "Vain",
+    "Humble", "Protective", "Jealous", "Forgiving", "Vengeful", "Dreamy", "Practical", "Playful"
+  ],
+  "zh-Hans": [
+    "倔强", "重情义", "脾气火爆", "有耐心", "心思细密", "骄傲", "好奇心重", "谨慎",
+    "鲁莽", "大方", "贪心", "老实", "狡猾", "温柔", "冷淡", "开朗",
+    "阴郁", "有野心", "懒散", "勤奋", "勇敢", "胆小", "善良", "心狠手辣",
+    "机智", "说话直", "守口如瓶", "容易相信人", "多疑", "沉着", "坐不住", "爱面子",
+    "谦逊", "护短", "爱吃醋", "宽厚", "记仇", "爱幻想", "务实", "爱开玩笑"
+  ],
+  "zh-Hant": [
+    "倔強", "重情義", "脾氣火爆", "有耐心", "心思細密", "驕傲", "好奇心重", "謹慎",
+    "魯莽", "大方", "貪心", "老實", "狡猾", "溫柔", "冷淡", "開朗",
+    "陰鬱", "有野心", "懶散", "勤奮", "勇敢", "膽小", "善良", "心狠手辣",
+    "機智", "說話直", "守口如瓶", "容易相信人", "多疑", "沉著", "坐不住", "愛面子",
+    "謙遜", "護短", "愛吃醋", "寬厚", "記仇", "愛幻想", "務實", "愛開玩笑"
+  ]
+}

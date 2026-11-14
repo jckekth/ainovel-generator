@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckIcon, PencilSimpleIcon, XIcon } from "@phosphor-icons/react";
+import { CheckIcon, ChecksIcon, PencilSimpleIcon, XIcon } from "@phosphor-icons/react";
 import { fieldLabel, t } from "../i18n";
 import { tRich } from "../i18n/rich";
 import { ChapterSummary, renameChapter } from "../lib/chapters";
 import {
+  approveAll,
   approveProposal,
   finishChapter,
   formatValue,
@@ -19,7 +20,7 @@ import { Character, listCharacters } from "../lib/characters";
 import { defaultValue, Values } from "../lib/fields";
 import { Story } from "../lib/stories";
 import { characterFields, getStoryType } from "../lib/storyTypes";
-import { formatTokens } from "../lib/tokens";
+import { useTokenText } from "../components/useTokenText";
 import { CharacterForm } from "./CharactersTab";
 import Picture, { useImageLevel } from "../components/Picture";
 import { chapterPicturePath, drawChapterPicture } from "../lib/pictures";
@@ -46,7 +47,10 @@ export default function ChapterReview({ story, chapter, summary, review, setting
   const [editing, setEditing] = useState<NewCharacterProposal | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Who Approve all could not apply, so the user knows which ones still wait (decision 158). */
+  const [left, setLeft] = useState<string[]>([]);
   const images = useImageLevel();
+  const tokenText = useTokenText();
   /** The story's characters, whose names Random name skips in "Edit first" (spec 7.1, CR6-03). */
   const [others, setOthers] = useState<Character[]>([]);
   useEffect(() => {
@@ -78,6 +82,7 @@ export default function ChapterReview({ story, chapter, summary, review, setting
   async function act(op: () => Promise<unknown>) {
     setBusy(true);
     setError(null);
+    setLeft([]);
     try {
       await op();
     } catch (e) {
@@ -107,6 +112,7 @@ export default function ChapterReview({ story, chapter, summary, review, setting
   }
 
   const done = reviewDone(review);
+  const waiting = review.proposals.filter((p) => p.status === "pending").length;
 
   return (
     <section className="chapter review">
@@ -132,7 +138,7 @@ export default function ChapterReview({ story, chapter, summary, review, setting
         />
         <h3>{t("review.summary")}</h3>
         <p className="reading summary">{summary.summary}</p>
-        {summary.tokens && <p className="hint">{t("tokens.used", { amount: formatTokens(summary.tokens) })}</p>}
+        {summary.tokens && <p className="hint">{t("tokens.used", { amount: tokenText(summary.tokens) })}</p>}
       </section>
 
       <section className="panel">
@@ -142,6 +148,21 @@ export default function ChapterReview({ story, chapter, summary, review, setting
         ) : (
           <>
             <p className="muted">{t("review.howTo")}</p>
+            {waiting >= 2 && (
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={() => act(async () => setLeft((await approveAll(story, chapter)).left))}
+              >
+                <ChecksIcon className="btn-icon" aria-hidden />
+                {t("review.approveAll")}
+              </button>
+            )}
+            {left.length > 0 && (
+              <p className="result muted" role="status">
+                {t("review.approveAllLeft", { names: left.join(", "), edit: t("review.editFirst"), reject: t("review.reject") })}
+              </p>
+            )}
             <ul className="proposals">
               {review.proposals.map((p) => (
                 <ProposalItem

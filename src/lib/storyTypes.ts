@@ -24,6 +24,23 @@ export interface StoryTypeRules {
   defaultAge: number;
 }
 
+/**
+ * What the dice may change (spec 7.1, 8; decisions 166, 167), as field keys.
+ * The shared fields' part is in common.json; a type lists only its own.
+ */
+export interface RandomizeRules {
+  /** Setting fields that describe the world: filled together from another curated set, with the world background. */
+  world: string[];
+  /** Setting fields that fit any world: rolled in the app from each field's own options. */
+  mood: string[];
+  /** Character fields "Randomize character" rolls: plain choices and scales. */
+  roll: string[];
+  /** Character text fields "Write the rest to match" asks the AI for. */
+  write: string[];
+  /** The youngest and oldest a rolled character can be. */
+  age: [number, number];
+}
+
 export interface StoryType {
   id: string;
   name: string;
@@ -31,6 +48,7 @@ export interface StoryType {
   settingFields: FieldDef[];
   characterFields: FieldDef[];
   rules: StoryTypeRules;
+  randomize: RandomizeRules;
   /** This genre's defaults for common setting fields, e.g. the tone (decision 44). */
   settingDefaults?: Record<string, unknown>;
   /** The genre's writing instructions, sent at the top of every prompt (phase 3). */
@@ -59,6 +77,7 @@ export function hasSuggestions(type: StoryType): boolean {
 }
 
 const COMMON = common as unknown as {
+  randomize: Pick<RandomizeRules, "mood" | "roll" | "write">;
   setting: FieldDef[];
   character: { head: FieldDef[]; tail: FieldDef[] };
 };
@@ -80,6 +99,18 @@ export function settingFields(type: StoryType): FieldDef[] {
   const defaults = type.settingDefaults ?? {};
   const common = COMMON.setting.map((f) => (f.key in defaults ? { ...f, default: defaults[f.key] } : f));
   return type.worldFirst ? [...type.settingFields, ...common] : [...common, ...type.settingFields];
+}
+
+/** The type's dice rules with the shared fields' added (spec 7.1, 8). */
+export function randomizeRules(type: StoryType): RandomizeRules {
+  const own = type.randomize;
+  return {
+    world: own.world,
+    mood: [...COMMON.randomize.mood, ...own.mood],
+    roll: [...COMMON.randomize.roll, ...own.roll],
+    write: [...COMMON.randomize.write, ...own.write],
+    age: own.age,
+  };
 }
 
 /** Every field on a character form, in display order. Status comes last. */

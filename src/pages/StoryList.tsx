@@ -1,5 +1,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { DotsThreeVerticalIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
+import { CopyIcon, DotsThreeVerticalIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
+import { characterName, type Character } from "../lib/characters";
+import { copyChoices, copyStory } from "../lib/copyStory";
 import TypeEmblem from "../components/TypeEmblem";
 import Modal from "../components/Modal";
 import { getLocale, t, tCount, typeDescription, typeName } from "../i18n";
@@ -19,6 +21,7 @@ export default function StoryList({ hasKey, onOpen, onOpenSettings }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [toDelete, setToDelete] = useState<Story | null>(null);
+  const [toCopy, setToCopy] = useState<Story | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -71,7 +74,7 @@ export default function StoryList({ hasKey, onOpen, onOpenSettings }: Props) {
       {stories && stories.length > 0 && (
         <ul className="shelf" aria-label={t("stories.shelf")}>
           {stories.map((s) => (
-            <Book key={s.id} story={s} onOpen={() => onOpen(s.id)} onDelete={() => setToDelete(s)} />
+            <Book key={s.id} story={s} onOpen={() => onOpen(s.id)} onCopy={() => setToCopy(s)} onDelete={() => setToDelete(s)} />
           ))}
           <li className="book-slot">
             <button className="book new-book" onClick={() => setCreating(true)}>
@@ -87,6 +90,17 @@ export default function StoryList({ hasKey, onOpen, onOpenSettings }: Props) {
           onClose={() => setCreating(false)}
           onCreated={(story) => {
             setCreating(false);
+            onOpen(story.id);
+          }}
+        />
+      )}
+
+      {toCopy && (
+        <CopyModal
+          story={toCopy}
+          onClose={() => setToCopy(null)}
+          onCreated={(story) => {
+            setToCopy(null);
             onOpen(story.id);
           }}
         />
@@ -130,7 +144,17 @@ export function spineTitle(title: string): string {
  * and focus show the type, language and chapter count; Delete is in the
  * book's menu.
  */
-function Book({ story, onOpen, onDelete }: { story: Story; onOpen: () => void; onDelete: () => void }) {
+function Book({
+  story,
+  onOpen,
+  onCopy,
+  onDelete,
+}: {
+  story: Story;
+  onOpen: () => void;
+  onCopy: () => void;
+  onDelete: () => void;
+}) {
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuButton = useRef<HTMLButtonElement | null>(null);
@@ -183,10 +207,23 @@ function Book({ story, onOpen, onDelete }: { story: Story; onOpen: () => void; o
         </button>
         {menu && (
           <div className="menu" role="menu">
+            {/* Spec 15: the same world and people in a different story. */}
+            <button
+              role="menuitem"
+              className="menu-item"
+              autoFocus
+              onClick={() => {
+                menuButton.current?.focus();
+                setMenu(false);
+                onCopy();
+              }}
+            >
+              <CopyIcon className="btn-icon" aria-hidden />
+              {t("copy.menu")}
+            </button>
             <button
               role="menuitem"
               className="menu-item danger"
-              autoFocus
               onClick={() => {
                 // The dialog gives focus back to the menu button, not to this item that closes with the menu.
                 menuButton.current?.focus();
@@ -289,6 +326,81 @@ function NewStoryModal({
           </button>
           <button type="submit" className="btn primary" disabled={!canCreate}>
             {t("newStory.create")}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** "New story from this one" (spec 15, decision 165): a title and the characters to take along. */
+function CopyModal({ story, onClose, onCreated }: { story: Story; onClose: () => void; onCreated: (story: Story) => void }) {
+  const [title, setTitle] = useState("");
+  const [choices, setChoices] = useState<{ character: Character; ticked: boolean; fixed: boolean }[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    copyChoices(story)
+      .then(setChoices)
+      .catch((e) => setError(errorText(e)));
+  }, [story]);
+
+  const canCreate = title.trim() !== "" && !!choices && !busy;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!canCreate || !choices) return;
+    setBusy(true);
+    try {
+      const ids = choices.filter((c) => c.ticked).map((c) => c.character.id);
+      onCreated(await copyStory(story, title, ids));
+    } catch (err) {
+      setError(errorText(err));
+      setBusy(false);
+    }
+  }
+
+  const toggle = (id: string) =>
+    setChoices((list) => list && list.map((c) => (c.character.id === id && !c.fixed ? { ...c, ticked: !c.ticked } : c)));
+
+  return (
+    <Modal title={t("copy.title", { title: story.title })} onClose={onClose}>
+      <form onSubmit={submit} className="form">
+        <p className="muted">{t("copy.text", { title: story.title })}</p>
+        <label className="field">
+          <span>{t("copy.titleLabel")}</span>
+          <input autoFocus value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} placeholder={t("newStory.titlePlaceholder")} />
+        </label>
+
+        <fieldset className="field">
+          <legend>{t("copy.characters")}</legend>
+          {!choices && !error && <p className="muted">{t("common.loading")}</p>}
+          {choices && (
+            <ul className="copy-characters">
+              {choices.map(({ character, ticked, fixed }) => (
+                <li key={character.id}>
+                  <label className="check-row">
+                    <input type="checkbox" checked={ticked} disabled={fixed} onChange={() => toggle(character.id)} />
+                    <span>{characterName(character)}</span>
+                    {fixed && <span className="hint">{t("copy.mainFixed")}</span>}
+                    {character.values.status === "Dead" && <span className="tag">{t("copy.dead")}</span>}
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+        </fieldset>
+
+        {error && <div className="notice error">{t("copy.error", { error })}</div>}
+
+        <div className="actions">
+          <button type="button" className="btn" onClick={onClose}>
+            {t("common.cancel")}
+          </button>
+          <button type="submit" className="btn primary" disabled={!canCreate}>
+            <CopyIcon className="btn-icon" aria-hidden />
+            {t("copy.create")}
           </button>
         </div>
       </form>

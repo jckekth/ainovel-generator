@@ -167,7 +167,8 @@ function blockText(kind, body) {
     "=== NEXT ===",
     // Decision 86: action | what it might do. The last one has no note, like some real answers.
     "Follow the stranger into the forest | A new ally, or a trap",
-    "Return to the sect before nightfall | Safety, but the trail goes cold",
+    // Decision 164: the second action is the recommended one, so tests can tell it is not always the first.
+    "BEST: Return to the sect before nightfall | Safety, but the trail goes cold",
     "Rest by the stones and wait",
     `MAIN CHARACTER DIED: ${kind === "died" ? "yes" : "no"}`,
     moodLine(direction, hint),
@@ -192,8 +193,27 @@ function pictureLine(body) {
 function requestKind(body) {
   const system = (body.messages ?? []).find((m) => m.role === "system")?.content ?? "";
   if (system.startsWith("You are the editor")) return "end-chapter";
+  if (system.startsWith("You are filling in a character sheet")) return "character-text";
   if (system.includes("Write the epilogue")) return "epilogue";
   return "block";
+}
+
+/** Counts "Write the rest to match" answers, so asking again gives different texts. */
+let characterCount = 0;
+
+/**
+ * "Write the rest to match" (src/lib/characterText.ts): a JSON answer with every field the
+ * prompt asks for, echoing the traits it was sent, so tests can see the rolled values arrive.
+ */
+function characterText(body) {
+  characterCount += 1;
+  const system = (body.messages ?? []).find((m) => m.role === "system")?.content ?? "";
+  const user = (body.messages ?? []).filter((m) => m.role === "user").at(-1)?.content ?? "";
+  const shape = /^\{"fields": \{(.*)\}, "background"/m.exec(system)?.[1] ?? "";
+  const keys = [...shape.matchAll(/"([a-z_]+)": "\.\.\."/g)].map((m) => m[1]);
+  const traits = /^- personality_traits: (.*)$/m.exec(user)?.[1] ?? "no traits given";
+  const fields = Object.fromEntries(keys.map((k) => [k, `Mock ${k.replace(/_/g, " ")} ${characterCount}, shaped by: ${traits}`]));
+  return JSON.stringify({ fields, background: `Mock background ${characterCount}. A life shaped by being ${traits}.` });
 }
 
 /**
@@ -216,7 +236,10 @@ function endChapterText(body, rule) {
     scenes: [...scenes, `Mock scene of chapter ${chapter}: meeting a teacher in the mist`],
     // Only when asked for: a type without suggestions asks for no openings (decision 125).
     ...(system.includes("next_openings")
-      ? { next_openings: [`Train with Elder Wu at dawn (after chapter ${chapter})`, "Go back down the mountain to the village"] }
+      ? {
+          next_openings: [`Train with Elder Wu at dawn (after chapter ${chapter})`, "Go back down the mountain to the village"],
+          recommended_opening: 2,
+        }
       : {}),
     // Spec 14.2: the chapter's key scene, only when images are on Lite.
     ...(system.includes("- picture:") ? { picture: `${main} meets Elder Wu in the mist (mock chapter ${chapter}).` } : {}),
@@ -301,14 +324,16 @@ async function chat(req, res, key, rule) {
   const text =
     request === "end-chapter"
       ? endChapterText(body, rule)
-      : request === "epilogue"
+      : request === "character-text"
+        ? characterText(body)
+        : request === "epilogue"
         ? epilogueText(body)
         : kind === "long"
           ? longBlockText(body)
           : blockText(kind, body);
   let parts = pieces(text);
   // Long blocks and the End Chapter JSON go out about 20 words at a time, so they arrive in well under a second.
-  if (kind === "long" || request === "end-chapter") {
+  if (kind === "long" || request === "end-chapter" || request === "character-text") {
     parts = Array.from({ length: Math.ceil(parts.length / 20) }, (_, i) => parts.slice(i * 20, i * 20 + 20).join(""));
   }
   const delay = rule.chat === "slow" ? 150 : 8;

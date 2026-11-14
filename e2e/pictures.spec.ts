@@ -23,8 +23,8 @@ async function setUpPictures(page: Page, level: "None" | "Lite" | "Rich", imageK
   const model = pictures.getByLabel("Image model", { exact: true });
   await model.fill("mock-image-1");
   await model.blur();
+  // The story stayed open behind the other page (decision 157).
   await page.getByRole("button", { name: "Stories" }).click();
-  await page.getByRole("button", { name: /^Open Azure Peaks/ }).click();
   await openTab(page, "Novel");
 }
 

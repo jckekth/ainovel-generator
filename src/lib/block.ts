@@ -5,7 +5,7 @@
  *
  *   === NEXT ===
  *   <suggested action> | <what it might do>
- *   <suggested action> | <what it might do>
+ *   BEST: <the recommended action> | <what it might do>
  *   MAIN CHARACTER DIED: no
  *   MOOD: none
  *   PICTURE: <the scene, in English>     (only asked for when images are Rich, spec 14.2)
@@ -32,6 +32,12 @@ const ACTION_PREFIX = /^(?:[-*•]|\d+[.)、]|ACTION\s*:)\s*/i;
 
 export const MAX_ACTIONS = 3;
 
+/**
+ * In front of the one action the AI recommends (spec 6.3, decision 168). A word, not a
+ * star: "*" is already a list marker models add to every line. Chinese answers may translate it.
+ */
+const BEST_PREFIX = /^(?:BEST|RECOMMENDED|推荐|推薦)\s*[:：]\s*/i;
+
 /** Between an action and its note (decision 86); the full-width bar is common in Chinese answers. */
 const NOTE_SEPARATOR = /\s*[|｜]\s*/;
 
@@ -42,6 +48,8 @@ export interface ParsedBlock {
   actions: string[];
   /** A short note per action on what it might do; "" where the AI gave none (decision 86). */
   notes: string[];
+  /** Which action the AI recommends, as its place in `actions`; missing when it marked none (decision 164). */
+  recommended?: number;
   /** True when the AI says the main character died in this block (spec 5.5). */
   died: boolean;
   /** The music the block asks for (spec 13); missing for "none", no mood line or an unknown mood. */
@@ -116,6 +124,7 @@ export function parseBlock(raw: string): ParsedBlock {
   let died = false;
   let mood: Mood | undefined;
   let picture: string | undefined;
+  let recommended: number | undefined;
   for (const rawLine of raw.slice(marker.index + marker[0].length).split(/\r?\n/)) {
     // Models sometimes add markdown bold around the flag or the actions.
     const line = rawLine.replace(/\*\*/g, "").trim();
@@ -135,13 +144,19 @@ export function parseBlock(raw: string): ParsedBlock {
       mood = moodLine === "none" ? undefined : moodLine;
       continue;
     }
-    const [action, ...rest] = line.replace(ACTION_PREFIX, "").split(NOTE_SEPARATOR);
+    const plain = line.replace(ACTION_PREFIX, "");
+    const best = BEST_PREFIX.test(plain);
+    const [action, ...rest] = plain.replace(BEST_PREFIX, "").split(NOTE_SEPARATOR);
     if (action.trim() && actions.length < MAX_ACTIONS) {
+      // The first marked action counts, if the AI marked more than one.
+      if (best && recommended === undefined) recommended = actions.length;
       actions.push(action.trim());
       notes.push(rest.join(" ").trim());
     }
   }
-  return withMood({ text: raw.slice(0, marker.index).trim(), actions, notes, died, complete: true }, mood, picture);
+  const block: ParsedBlock = { text: raw.slice(0, marker.index).trim(), actions, notes, died, complete: true };
+  if (recommended !== undefined) block.recommended = recommended;
+  return withMood(block, mood, picture);
 }
 
 /**
@@ -196,4 +211,25 @@ function mayBecomeHidden(line: string): boolean {
   if (start.startsWith("=")) return true;
   if (!start) return false;
   return ["MAIN CHARACTER DIED", "MOOD:", "PICTURE:"].some((hidden) => hidden.startsWith(start) || start.startsWith(hidden));
+}
+
+/**
+ * Decision 173: a model asked to vary the place of its recommended action still
+ * writes it first, so users would learn to click the first one (decision 164).
+ * When the marked action is first, the app gives it a place worked out from the
+ * block's text: the same block always shows the same order, and over a chapter
+ * the label moves. A place the AI chose itself (not the first) is kept, and so
+ * is the order of the other actions.
+ */
+export function placeRecommended(block: ParsedBlock): ParsedBlock {
+  if (block.recommended !== 0 || block.actions.length < 2) return block;
+  let hash = 0;
+  for (let i = 0; i < block.text.length; i++) hash = (hash * 31 + block.text.charCodeAt(i)) >>> 0;
+  const place = hash % block.actions.length;
+  if (place === 0) return block;
+  const move = <T>(list: T[]) => {
+    const [first, ...rest] = list;
+    return [...rest.slice(0, place), first, ...rest.slice(place)];
+  };
+  return { ...block, actions: move(block.actions), notes: move(block.notes), recommended: place };
 }

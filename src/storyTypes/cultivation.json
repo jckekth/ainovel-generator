@@ -100,6 +100,7 @@
   ],
   "settingDefaults": { "tone": ["Hot-blooded"] },
   "rules": { "mainCharacterRequired": ["special_ability"], "defaultAge": 20 },
+  "randomize": { "world": ["rank_ladder", "sects_and_factions", "main_character_difficulties"], "mood": ["world_cruelty", "character_mortality", "power_growth"], "roll": ["spiritual_root"], "write": ["special_ability"], "age": [16, 40] },
   "imageStyle": "Chinese ink and colour wash painting: flowing ink lines, soft washes of colour, misty mountains and open space, like a classical xianxia illustration.",
   "prompt": [
     "This is a cultivation (xianxia) novel. Power comes from cultivating through the ranks of the story's rank ladder; never skip ranks or invent ranks outside it.",

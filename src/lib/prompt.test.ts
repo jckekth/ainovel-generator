@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Character, newCharacter } from "./characters";
-import { BUDGETS, buildPrompt, PromptInput } from "./prompt";
+import { ACTIONS_SPREAD_RULE, BEST_RULE, BUDGETS, buildPrompt, DIRECTION_RULE, PromptInput } from "./prompt";
 import { getStoryType } from "./storyTypes";
 import { createStory } from "./stories";
 import { loadSetting } from "./setting";
@@ -460,5 +460,77 @@ describe("choice values in the novel's language (spec 6.5, decision 84)", () => 
     base.setting.values.language = "繁體中文 (Traditional Chinese)";
     buildPrompt(base);
     expect(base.setting.values.point_of_view).toBe("Main character, third person");
+  });
+});
+
+describe("the recommended action in the prompt (spec 6.3, decision 164)", () => {
+  it("asks for exactly one action marked BEST, chosen for pacing and not always the first", async () => {
+    const text = system(buildPrompt(await input()));
+    expect(text).toContain(BEST_RULE);
+    expect(BEST_RULE).toContain('Start exactly one of the action lines with "BEST: "');
+    expect(BEST_RULE).toContain("not always the first line");
+    expect(text).toContain("Keep it, the word BEST, the words MAIN CHARACTER DIED and the mood line in English.");
+    // The mark comes with the actions: after them, before the death flag.
+    expect(text.indexOf(BEST_RULE)).toBeGreaterThan(text.indexOf("suggested actions for what the main character could do next"));
+    expect(text.indexOf(BEST_RULE)).toBeLessThan(text.indexOf("Then the line `MAIN CHARACTER DIED: yes`"));
+  });
+
+  it("asks for none where there are no suggested actions: the epilogue and a type without suggestions", async () => {
+    expect(system(buildPrompt(await input({ epilogue: { mainCharacterDied: false } })))).not.toContain("BEST");
+    const general = getStoryType("general");
+    expect(system(buildPrompt(await input({ storyType: general })))).not.toContain("BEST");
+  });
+});
+
+describe("the direction comes first (spec 5.1, decision 171, issue 1)", () => {
+  it("tells the AI the direction outranks the tone, the relationships and the character files", async () => {
+    const text = system(buildPrompt(await input()));
+    expect(text).toContain(DIRECTION_RULE);
+    expect(DIRECTION_RULE).toContain(
+      "even when it goes against the tone, the way the relationships have gone so far, or how a character usually behaves",
+    );
+    expect(DIRECTION_RULE).toContain("cold, cruel, hostile or hateful");
+    expect(DIRECTION_RULE).toContain(
+      "Only the content rating, the main character death rule, the rules of the world and the chapter's length stay above the direction.",
+    );
+    // The old one-line rule is gone, so the two never disagree.
+    expect(text).not.toContain("Follow the user's direction for this block.");
+    expect(text).toContain("Keep every character true to their character file unless the direction asks them to change or act against it.");
+  });
+
+  it("sends the tone as the usual tone, not a limit", async () => {
+    const text = system(buildPrompt(await input()));
+    expect(text).toMatch(
+      /Tone: [^\n]+\. This is the story's usual tone, not a limit: scenes may go darker or lighter when the direction or the story calls for it\./,
+    );
+  });
+
+  it("asks for suggested actions that point different ways, one toward conflict", async () => {
+    const text = system(buildPrompt(await input()));
+    expect(text).toContain(ACTIONS_SPREAD_RULE);
+    expect(ACTIONS_SPREAD_RULE).toContain("at least one raises conflict");
+    // It comes with the actions, before the death flag.
+    expect(text.indexOf(ACTIONS_SPREAD_RULE)).toBeGreaterThan(text.indexOf("suggested actions for what the main character could do next"));
+    expect(text.indexOf(ACTIONS_SPREAD_RULE)).toBeLessThan(text.indexOf("Then the line `MAIN CHARACTER DIED: yes`"));
+  });
+
+  it("keeps the direction rule in a type without suggestions, which has no actions to spread", async () => {
+    const text = system(buildPrompt(await input({ storyType: getStoryType("general") })));
+    expect(text).toContain(DIRECTION_RULE);
+    expect(text).not.toContain(ACTIONS_SPREAD_RULE);
+  });
+
+  it("leaves the epilogue as it was: one closing chapter with no actions", async () => {
+    const text = system(buildPrompt(await input({ epilogue: { mainCharacterDied: false } })));
+    expect(text).not.toContain(DIRECTION_RULE);
+    expect(text).not.toContain(ACTIONS_SPREAD_RULE);
+    expect(text).toContain("Keep every character true to their character file. Treat the setting");
+  });
+
+  it("tells a romance story that relationships can get worse too", async () => {
+    const text = system(buildPrompt(await input({ storyType: getStoryType("romance") })));
+    expect(text).toContain(
+      "Relationships can get worse as well as better: arguments, coldness, jealousy, betrayal, rejection and falling affection are part of romance.",
+    );
   });
 });

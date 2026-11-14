@@ -14,19 +14,19 @@ The same app runs on Linux, installed from a `.deb` package or run from an AppIm
 - [x] The app still opens when the key cannot be read at startup
 - [x] Build steps for Linux in `README.md`
 - [x] A GitHub Actions workflow that builds the `.deb`, the AppImage and the Windows installer (decision 155)
-- [ ] Build the `.deb` and AppImage with that workflow (or on Linux or in WSL2) and download them
-- [ ] Install and run on a Linux desktop (Ubuntu with GNOME is the first target)
+- [x] Build the `.deb` and AppImage with that workflow (or on Linux or in WSL2) and download them *(confirmed by the user, 2026-11-11)*
+- [x] Install and run on a Linux desktop (Ubuntu with GNOME is the first target) *(confirmed by the user, 2026-11-11)*
 
 ## Acceptance checks
 
-- [ ] `npm run tauri build` on Linux makes a `.deb` and an AppImage.
-- [ ] The `.deb` installs on Ubuntu, and the app starts from the applications menu.
+- [x] `npm run tauri build` on Linux makes a `.deb` and an AppImage. *(confirmed by the user, 2026-11-11)*
+- [x] The `.deb` installs on Ubuntu, and the app starts from the applications menu. *(confirmed by the user, 2026-11-11)*
 - [ ] The AppImage starts on a second distribution (for example Fedora or Linux Mint) after `chmod +x`.
-- [ ] Saving an API key shows "Key saved", and the key appears in the keyring (GNOME: the Passwords and Keys app, under `ai-novel-generator`). It is still there after a restart.
+- [x] Saving an API key shows "Key saved", and the key appears in the keyring (GNOME: the Passwords and Keys app, under `ai-novel-generator`). It is still there after a restart. *(confirmed by the user, 2026-11-11)*
 - [ ] With no keyring running, saving a key shows the message about the password store, and the app still opens and lists stories.
 - [ ] Writing a block, End Chapter and "Open data folder" work; story files land in `~/.local/share/ainovelgenerator`.
 - [ ] Fonts, the Chinese UI and the dark theme look right in the Linux webview (WebKitGTK).
-- [ ] The Windows installer still builds and works as in phase 5.
+- [x] The Windows installer still builds and works as in phase 5. *(confirmed by the user, 2026-11-11)*
 
 ## How to check
 

@@ -106,6 +106,7 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let path = app.path();
             if let (Ok(old), Ok(data)) = (path.app_data_dir(), path.data_dir()) {
